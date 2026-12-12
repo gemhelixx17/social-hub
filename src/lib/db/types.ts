@@ -20,47 +20,211 @@ export type PostStatus =
   | "published"
   | "failed";
 
-export type ContentType = "post" | "reels" | "story" | "video" | "shorts" | "text";
+export type ContentType =
+  | "post"
+  | "feed"
+  | "carousel"
+  | "reels"
+  | "story"
+  | "video"
+  | "shorts"
+  | "text"
+  | "link"
+  | "image"
+  | "thread_chain"
+  | "photo";
 
 export type WorkspaceRole = "owner" | "admin" | "editor" | "viewer";
 
 export type ApiKeyScope =
   | "posts:create"
   | "posts:read"
+  | "posts:update"
   | "posts:delete"
+  | "approvals:manage"
   | "comments:create"
   | "comments:read"
-  | "channels:read";
+  | "inbox:read"
+  | "inbox:reply"
+  | "media:upload"
+  | "media:read"
+  | "media:delete"
+  | "analytics:read"
+  | "analytics:sync"
+  | "channels:read"
+  | "channels:manage"
+  | "webhooks:manage";
 
 export const ALL_API_SCOPES: ApiKeyScope[] = [
   "posts:create",
   "posts:read",
+  "posts:update",
   "posts:delete",
+  "approvals:manage",
   "comments:create",
   "comments:read",
+  "inbox:read",
+  "inbox:reply",
+  "media:upload",
+  "media:read",
+  "media:delete",
+  "analytics:read",
+  "analytics:sync",
   "channels:read",
+  "channels:manage",
+  "webhooks:manage",
 ];
 
+export type PlatformActionScope =
+  | "*"
+  | "instagram:*"
+  | "instagram:feed"
+  | "instagram:carousel"
+  | "instagram:reels"
+  | "instagram:story"
+  | "facebook:*"
+  | "facebook:post"
+  | "facebook:carousel"
+  | "facebook:reels"
+  | "facebook:story"
+  | "facebook:link"
+  | "threads:*"
+  | "threads:text"
+  | "threads:post"
+  | "threads:carousel"
+  | "threads:chain"
+  | "youtube:*"
+  | "youtube:shorts"
+  | "youtube:video"
+  | "tiktok:*"
+  | "tiktok:video"
+  | "tiktok:photo";
+
+export const ALL_PLATFORM_ACTION_SCOPES: PlatformActionScope[] = [
+  "*",
+  "instagram:*",
+  "instagram:feed",
+  "instagram:carousel",
+  "instagram:reels",
+  "instagram:story",
+  "facebook:*",
+  "facebook:post",
+  "facebook:carousel",
+  "facebook:reels",
+  "facebook:story",
+  "facebook:link",
+  "threads:*",
+  "threads:text",
+  "threads:post",
+  "threads:carousel",
+  "threads:chain",
+  "youtube:*",
+  "youtube:shorts",
+  "youtube:video",
+  "tiktok:*",
+  "tiktok:video",
+  "tiktok:photo",
+];
+
+export interface InstagramOptions {
+  content_type?: "feed" | "carousel" | "reels" | "story" | "post";
+  share_to_feed?: boolean;
+  cover_url?: string;
+  audio_name?: string;
+  collaborators?: string[];
+  location_id?: string;
+  alt_text?: string;
+  first_comment?: string;
+}
+
+export interface FacebookOptions {
+  content_type?: "post" | "carousel" | "reels" | "story" | "link";
+  link_url?: string;
+  call_to_action?: string;
+  published?: boolean;
+  first_comment?: string;
+}
+
+export interface ThreadsChainItem {
+  text: string;
+  media_urls?: string[];
+}
+
+export interface ThreadsOptions {
+  content_type?: "text" | "post" | "image" | "video" | "carousel" | "thread_chain";
+  reply_control?: "everyone" | "accounts_you_follow" | "mentioned_only";
+  topic_tag?: string;
+  thread_items?: ThreadsChainItem[];
+}
+
+export interface YouTubeOptions {
+  content_type?: "shorts" | "video";
+  title?: string;
+  privacy_status?: "public" | "unlisted" | "private";
+  tags?: string[];
+  category_id?: string;
+  thumbnail_url?: string;
+  playlist_id?: string;
+  made_for_kids?: boolean;
+  notify_subscribers?: boolean;
+}
+
+export interface TikTokOptions {
+  content_type?: "video" | "shorts" | "photo";
+  privacy_level?:
+    | "PUBLIC_TO_EVERYONE"
+    | "MUTUAL_FOLLOW_FRIENDS"
+    | "FOLLOWER_OF_CREATOR"
+    | "SELF_ONLY";
+  disable_comment?: boolean;
+  disable_duet?: boolean;
+  disable_stitch?: boolean;
+  cover_timestamp_ms?: number;
+  is_aigc?: boolean;
+}
+
+export interface PlatformOptionsMap {
+  instagram?: InstagramOptions;
+  facebook?: FacebookOptions;
+  threads?: ThreadsOptions;
+  youtube?: YouTubeOptions;
+  tiktok?: TikTokOptions;
+}
+
 export type WebhookEventType =
-  | "post.published"
-  | "post.failed"
-  | "post.scheduled"
+  | "post.drafted"
+  | "post.pending_approval"
   | "post.approved"
   | "post.rejected"
+  | "post.scheduled"
+  | "post.publishing"
+  | "post.media_processing"
+  | "post.published"
+  | "post.failed"
   | "comment.received"
+  | "comment.replied"
   | "message.received"
   | "channel.connected"
+  | "channel.token_refreshed"
+  | "channel.token_expiring"
   | "channel.disconnected";
 
 export const ALL_WEBHOOK_EVENTS: WebhookEventType[] = [
-  "post.published",
-  "post.failed",
-  "post.scheduled",
+  "post.drafted",
+  "post.pending_approval",
   "post.approved",
   "post.rejected",
+  "post.scheduled",
+  "post.publishing",
+  "post.media_processing",
+  "post.published",
+  "post.failed",
   "comment.received",
+  "comment.replied",
   "message.received",
   "channel.connected",
+  "channel.token_refreshed",
+  "channel.token_expiring",
   "channel.disconnected",
 ];
 
@@ -143,6 +307,7 @@ export interface PostRecord {
   mediaUrls: MediaItem[];
   firstComment: string | null;
   contentType: ContentType;
+  platformOptions: PlatformOptionsMap;
   title: string | null;
   status: PostStatus;
   approvalNote: string | null;
@@ -182,6 +347,8 @@ export interface ApiKeyRecord {
   keyPrefix: string;
   keyHash: string;
   scopes: ApiKeyScope[];
+  platformScopes: PlatformActionScope[];
+  allowedChannelIds: string[];
   lastUsedAt: string | null;
   expiresAt: string | null;
   isActive: boolean;
@@ -204,6 +371,9 @@ export interface WebhookRecord {
   url: string;
   description: string | null;
   events: WebhookEventType[];
+  platformsFilter: Platform[];
+  contentTypesFilter: ContentType[];
+  channelIdsFilter: string[];
   customHeaders: Record<string, string>;
   secret: string;
   isActive: boolean;
@@ -229,6 +399,8 @@ export interface InboundWebhookRecord {
   token: string;
   defaultChannelIds: string[];
   defaultMode: "publish_now" | "queue" | "draft";
+  defaultContentType: ContentType;
+  presetPlatformOptions: PlatformOptionsMap;
   isActive: boolean;
   triggerCount: number;
   lastTriggeredAt: string | null;

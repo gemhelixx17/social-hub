@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { store } from "@/lib/db/store";
-import type { MediaItem, PostStatus } from "@/lib/db/types";
+import type { MediaItem, PlatformOptionsMap, PostStatus } from "@/lib/db/types";
+import { resolveEffectiveContentType } from "@/lib/platforms/constraints";
 import { enqueuePostPublish } from "@/lib/queue/dispatcher";
 import { computeNextQueueSlot } from "@/lib/scheduling/slots";
+import {
+  contentTypeSchema,
+  platformOptionsSchema,
+} from "@/lib/validation/platform-options";
 import { dispatchWorkspaceWebhook } from "@/lib/webhooks/dispatcher";
 
 const inboundPayloadSchema = z.object({
@@ -11,9 +16,60 @@ const inboundPayloadSchema = z.object({
   media_urls: z.array(z.string().url()).optional().default([]),
   channels: z.array(z.string().min(1)).optional(),
   first_comment: z.string().nullable().optional(),
+  content_type: contentTypeSchema.optional(),
+  title: z.string().max(100).nullable().optional(),
+  platform_options: platformOptionsSchema,
+  thread_items: z
+    .array(
+      z.object({
+        text: z.string().max(500),
+        media_urls: z.array(z.string().url()).optional(),
+      })
+    )
+    .optional(),
   mode: z.enum(["publish_now", "queue", "draft"]).optional(),
   scheduled_at: z.string().nullable().optional(),
 });
+
+function mergePlatformOptions(
+  preset: PlatformOptionsMap | undefined,
+  incoming: PlatformOptionsMap | undefined,
+  title: string | null | undefined,
+  threadItems: Array<{ text: string; media_urls?: string[] }> | undefined
+): PlatformOptionsMap {
+  const base: PlatformOptionsMap = { ...(preset || {}) };
+  const inc: PlatformOptionsMap = incoming || {};
+  const merged: PlatformOptionsMap = {
+    ...(base.instagram || inc.instagram
+      ? { instagram: { ...base.instagram, ...inc.instagram } }
+      : {}),
+    ...(base.facebook || inc.facebook
+      ? { facebook: { ...base.facebook, ...inc.facebook } }
+      : {}),
+    ...(base.threads || inc.threads || threadItems
+      ? {
+          threads: {
+            ...base.threads,
+            ...inc.threads,
+            ...(threadItems ? { thread_items: threadItems } : {}),
+          },
+        }
+      : {}),
+    ...(base.youtube || inc.youtube || title
+      ? {
+          youtube: {
+            ...base.youtube,
+            ...inc.youtube,
+            ...(title && !inc.youtube?.title ? { title } : {}),
+          },
+        }
+      : {}),
+    ...(base.tiktok || inc.tiktok
+      ? { tiktok: { ...base.tiktok, ...inc.tiktok } }
+      : {}),
+  };
+  return merged;
+}
 
 export async function POST(
   request: NextRequest,
@@ -101,13 +157,23 @@ export async function POST(
     filename: url.split("/").pop() || "inbound-media",
   }));
 
+  const effectiveContentType = data.content_type ?? trigger.defaultContentType ?? "post";
+  const mergedOptions = mergePlatformOptions(
+    trigger.presetPlatformOptions,
+    data.platform_options,
+    data.title,
+    data.thread_items
+  );
+
   const post = await store.createPost({
     workspaceId: trigger.workspaceId,
     createdBy: owner?.id || workspace?.ownerId || "inbound_webhook",
     caption: data.caption,
     mediaUrls: mediaItems,
     firstComment: data.first_comment ?? null,
-    contentType: "post",
+    contentType: effectiveContentType,
+    platformOptions: mergedOptions,
+    title: mergedOptions.youtube?.title || data.title || null,
     status,
     scheduledAt,
     channels: targetChannelIds.map((channelId) => ({ channelId })),
@@ -119,6 +185,13 @@ export async function POST(
     await enqueuePostPublish(trigger.workspaceId, post.id);
   } else if (status === "scheduled" || status === "queued") {
     for (const pc of post.postChannels) {
+      const resolvedType = pc.channel
+        ? resolveEffectiveContentType(
+            pc.channel.platform,
+            post.contentType,
+            post.platformOptions
+          )
+        : post.contentType;
       await dispatchWorkspaceWebhook({
         workspaceId: trigger.workspaceId,
         event: "post.scheduled",
@@ -126,6 +199,7 @@ export async function POST(
           post_id: post.id,
           channel_id: pc.channelId,
           platform: pc.channel?.platform || "unknown",
+          content_type: resolvedType,
           status: post.status,
           scheduled_at: post.scheduledAt,
         },

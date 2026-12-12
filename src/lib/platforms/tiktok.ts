@@ -1,5 +1,5 @@
 import { getAppBaseUrl, isMockMode } from "@/lib/utils";
-import { PLATFORM_LIMITS, validateForPlatform } from "./constraints";
+import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
   ConnectedAccountProfile,
@@ -157,24 +157,48 @@ export const tiktokAdapter: PlatformAdapter = {
       throw new Error("TikTok Content Posting API requires a TikTok Business account.");
     }
 
+    const opts = payload.platformOptions?.tiktok;
+    const effectiveType = resolveEffectiveContentType(
+      "tiktok",
+      payload.contentType,
+      payload.platformOptions
+    );
+
     if (isMockMode()) {
       if (payload.caption.includes("[FAIL]")) {
         throw new Error("Simulated TikTok Content Posting API error (triggered by [FAIL]).");
       }
-      const id = `tt_vid_${Date.now()}`;
+      const id = `tt_${effectiveType}_${Date.now()}`;
       return {
         platformPostId: id,
         platformPostUrl: `https://tiktok.com/@${channel.username}/video/${id}`,
-        rawResponse: { publish_id: id, mock: true, privacy_level: "PUBLIC_TO_EVERYONE" },
+        rawResponse: {
+          publish_id: id,
+          mock: true,
+          contentType: effectiveType,
+          privacy_level: opts?.privacy_level ?? "PUBLIC_TO_EVERYONE",
+          platformDetails: {
+            disableComment: opts?.disable_comment ?? false,
+            disableDuet: opts?.disable_duet ?? false,
+            disableStitch: opts?.disable_stitch ?? false,
+            isAigc: opts?.is_aigc ?? false,
+          },
+        },
       };
     }
 
     const video = payload.mediaUrls.find((m) => m.type === "video");
-    if (!video) {
+    const images = payload.mediaUrls.filter((m) => m.type === "image");
+    if (effectiveType !== "photo" && !video) {
       throw new Error("TikTok requires a video URL.");
     }
 
-    const res = await fetch(`${TIKTOK_API}/post/publish/video/init/`, {
+    const endpoint =
+      effectiveType === "photo"
+        ? `${TIKTOK_API}/post/publish/content/init/`
+        : `${TIKTOK_API}/post/publish/video/init/`;
+
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${channel.accessToken}`,
@@ -183,12 +207,16 @@ export const tiktokAdapter: PlatformAdapter = {
       body: JSON.stringify({
         post_info: {
           title: payload.caption.slice(0, 2200),
-          privacy_level: "PUBLIC_TO_EVERYONE",
+          privacy_level: opts?.privacy_level ?? "PUBLIC_TO_EVERYONE",
+          disable_comment: opts?.disable_comment ?? false,
+          disable_duet: opts?.disable_duet ?? false,
+          disable_stitch: opts?.disable_stitch ?? false,
+          is_aigc: opts?.is_aigc ?? false,
         },
-        source_info: {
-          source: "PULL_FROM_URL",
-          video_url: video.url,
-        },
+        source_info:
+          effectiveType === "photo"
+            ? { source: "PULL_FROM_URL", photo_images: images.map((i) => i.url) }
+            : { source: "PULL_FROM_URL", video_url: video!.url },
       }),
     });
     const json = (await res.json()) as {

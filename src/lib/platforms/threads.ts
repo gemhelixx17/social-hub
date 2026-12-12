@@ -1,5 +1,5 @@
 import { getAppBaseUrl, isMockMode } from "@/lib/utils";
-import { PLATFORM_LIMITS, validateForPlatform } from "./constraints";
+import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
   ConnectedAccountProfile,
@@ -136,6 +136,14 @@ export const threadsAdapter: PlatformAdapter = {
       throw new Error(issues[0].message);
     }
 
+    const opts = payload.platformOptions?.threads;
+    const effectiveType = resolveEffectiveContentType(
+      "threads",
+      payload.contentType,
+      payload.platformOptions
+    );
+    const chainItems = effectiveType === "thread_chain" ? opts?.thread_items || [] : [];
+
     if (isMockMode()) {
       if (payload.caption.includes("[FAIL]")) {
         throw new Error("Simulated Threads API error (triggered by [FAIL]).");
@@ -144,7 +152,17 @@ export const threadsAdapter: PlatformAdapter = {
       return {
         platformPostId: id,
         platformPostUrl: `https://threads.net/@${channel.username}/post/${id}`,
-        rawResponse: { id, mock: true, mediaCount: payload.mediaUrls.length },
+        rawResponse: {
+          id,
+          mock: true,
+          contentType: effectiveType,
+          mediaCount: payload.mediaUrls.length,
+          platformDetails: {
+            replyControl: opts?.reply_control ?? "everyone",
+            topicTag: opts?.topic_tag ?? null,
+            threadChainCount: chainItems.length + 1,
+          },
+        },
       };
     }
 
@@ -153,6 +171,7 @@ export const threadsAdapter: PlatformAdapter = {
       text: payload.caption,
       media_type: firstMedia ? (firstMedia.type === "video" ? "VIDEO" : "IMAGE") : "TEXT",
       access_token: channel.accessToken,
+      ...(opts?.reply_control ? { reply_control: opts.reply_control } : {}),
     };
     if (firstMedia?.type === "image") containerParams.image_url = firstMedia.url;
     if (firstMedia?.type === "video") containerParams.video_url = firstMedia.url;
@@ -177,10 +196,19 @@ export const threadsAdapter: PlatformAdapter = {
       throw new Error(pubJson.error?.message || "Threads publish failed");
     }
 
+    let lastReplyId = pubJson.id;
+    for (const item of chainItems) {
+      const replyRes = await this.comment(channel, lastReplyId, item.text);
+      lastReplyId = replyRes.platformCommentId;
+    }
+
     return {
       platformPostId: pubJson.id,
       platformPostUrl: `https://threads.net/@${channel.username}/post/${pubJson.id}`,
-      rawResponse: pubJson as unknown as Record<string, unknown>,
+      rawResponse: {
+        ...(pubJson as unknown as Record<string, unknown>),
+        threadChainCount: chainItems.length + 1,
+      },
     };
   },
 

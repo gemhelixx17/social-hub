@@ -26,11 +26,16 @@ import { Badge } from "@/components/ui/badge";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { ActionMenu } from "@/components/ui/action-menu";
+import { PlatformGlyph, PLATFORM_META } from "@/components/platforms/PlatformBadge";
 import { useToast } from "@/components/ui/toast";
 import {
   ALL_WEBHOOK_EVENTS,
+  SUPPORTED_PLATFORMS,
   type ChannelRecord,
+  type ContentType,
   type InboundWebhookRecord,
+  type Platform,
+  type PlatformOptionsMap,
   type WebhookDeliveryRecord,
   type WebhookEventType,
   type WebhookRecord,
@@ -61,6 +66,59 @@ function formatHeadersText(headers?: Record<string, string>): string {
     .join("\n");
 }
 
+const FILTER_CONTENT_TYPES: ContentType[] = [
+  "feed",
+  "post",
+  "carousel",
+  "reels",
+  "story",
+  "shorts",
+  "video",
+  "text",
+  "thread_chain",
+  "link",
+  "photo",
+];
+
+const INBOUND_PRESETS: Array<{
+  id: string;
+  label: string;
+  contentType: ContentType;
+  platformOptions: PlatformOptionsMap;
+}> = [
+  { id: "post", label: "Standard Post (Default)", contentType: "post", platformOptions: {} },
+  {
+    id: "ig_reels",
+    label: "Instagram Reels Preset",
+    contentType: "reels",
+    platformOptions: { instagram: { content_type: "reels", share_to_feed: true } },
+  },
+  {
+    id: "yt_shorts",
+    label: "YouTube Shorts Preset",
+    contentType: "shorts",
+    platformOptions: { youtube: { content_type: "shorts", privacy_status: "public" } },
+  },
+  {
+    id: "yt_video",
+    label: "YouTube Long Video Preset",
+    contentType: "video",
+    platformOptions: { youtube: { content_type: "video", privacy_status: "public" } },
+  },
+  {
+    id: "threads_chain",
+    label: "Threads Chain (Utas)",
+    contentType: "thread_chain",
+    platformOptions: { threads: { content_type: "thread_chain", reply_control: "everyone" } },
+  },
+  {
+    id: "tiktok_video",
+    label: "TikTok Video Preset",
+    contentType: "video",
+    platformOptions: { tiktok: { content_type: "video", privacy_level: "PUBLIC_TO_EVERYONE" } },
+  },
+];
+
 export default function WebhooksPage() {
   const { toast } = useToast();
   const [tab, setTab] = useState<"outbound" | "inbound">("outbound");
@@ -79,6 +137,9 @@ export default function WebhooksPage() {
     "post.failed",
     "post.scheduled",
   ]);
+  const [formPlatforms, setFormPlatforms] = useState<Platform[]>([]);
+  const [formContentTypes, setFormContentTypes] = useState<ContentType[]>([]);
+  const [formChannelIds, setFormChannelIds] = useState<string[]>([]);
   const [formHeadersText, setFormHeadersText] = useState("");
   const [savingEndpoint, setSavingEndpoint] = useState(false);
 
@@ -92,6 +153,7 @@ export default function WebhooksPage() {
   const [showInboundModal, setShowInboundModal] = useState(false);
   const [inName, setInName] = useState("");
   const [inMode, setInMode] = useState<"publish_now" | "queue" | "draft">("queue");
+  const [inPresetId, setInPresetId] = useState("post");
   const [inChannelIds, setInChannelIds] = useState<string[]>([]);
   const [savingInbound, setSavingInbound] = useState(false);
   const [copiedTokenId, setCopiedTokenId] = useState<string | null>(null);
@@ -127,6 +189,9 @@ export default function WebhooksPage() {
     setFormUrl("http://localhost:3000/api/webhooks/echo");
     setFormDesc("");
     setFormEvents(["post.published", "post.failed", "post.scheduled"]);
+    setFormPlatforms([]);
+    setFormContentTypes([]);
+    setFormChannelIds([]);
     setFormHeadersText("");
     setShowEndpointModal(true);
   };
@@ -136,6 +201,9 @@ export default function WebhooksPage() {
     setFormUrl(wh.url);
     setFormDesc(wh.description || "");
     setFormEvents(wh.events);
+    setFormPlatforms(wh.platformsFilter || []);
+    setFormContentTypes(wh.contentTypesFilter || []);
+    setFormChannelIds(wh.channelIdsFilter || []);
     setFormHeadersText(formatHeadersText(wh.customHeaders));
     setShowEndpointModal(true);
   };
@@ -148,6 +216,9 @@ export default function WebhooksPage() {
         url: formUrl.trim(),
         description: formDesc.trim() || null,
         events: formEvents,
+        platformsFilter: formPlatforms,
+        contentTypesFilter: formContentTypes,
+        channelIdsFilter: formChannelIds,
         customHeaders: parseHeadersText(formHeadersText),
       };
       const res = await fetch(
@@ -261,6 +332,8 @@ export default function WebhooksPage() {
     e.preventDefault();
     setSavingInbound(true);
     try {
+      const chosenPreset =
+        INBOUND_PRESETS.find((p) => p.id === inPresetId) || INBOUND_PRESETS[0];
       const res = await fetch("/api/settings/webhooks/inbound", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -268,6 +341,8 @@ export default function WebhooksPage() {
           name: inName.trim(),
           defaultMode: inMode,
           defaultChannelIds: inChannelIds,
+          defaultContentType: chosenPreset.contentType,
+          presetPlatformOptions: chosenPreset.platformOptions,
         }),
       });
       const data = await res.json();
@@ -400,6 +475,21 @@ export default function WebhooksPage() {
                           {wh.isActive ? "Active" : "Paused"}
                         </Badge>
                         <Badge variant="outline">{wh.events.length} events</Badge>
+                        {(wh.platformsFilter?.length || 0) > 0 && (
+                          <Badge variant="outline" className="text-[10px]">
+                            Platforms: {wh.platformsFilter.join(", ")}
+                          </Badge>
+                        )}
+                        {(wh.contentTypesFilter?.length || 0) > 0 && (
+                          <Badge variant="outline" className="text-[10px]">
+                            Formats: {wh.contentTypesFilter.join(", ")}
+                          </Badge>
+                        )}
+                        {(wh.channelIdsFilter?.length || 0) > 0 && (
+                          <Badge variant="outline" className="text-[10px]">
+                            {wh.channelIdsFilter.length} channels filtered
+                          </Badge>
+                        )}
                       </div>
 
                       <code className="block truncate rounded-lg bg-secondary/70 px-2.5 py-1.5 font-mono text-xs">
@@ -627,6 +717,9 @@ export default function WebhooksPage() {
                       <Badge variant="outline" className="capitalize">
                         Mode: {tr.defaultMode.replace("_", " ")}
                       </Badge>
+                      <Badge variant="secondary" className="font-mono text-[10px]">
+                        Format: {tr.defaultContentType || "post"}
+                      </Badge>
                       <span className="text-xs text-muted-foreground">
                         {tr.triggerCount} triggers
                       </span>
@@ -765,6 +858,115 @@ export default function WebhooksPage() {
             </div>
           </div>
 
+          <div className="space-y-2 rounded-lg border bg-background/60 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium">
+                Optional Filters (leave empty to receive all)
+              </span>
+              {(formPlatforms.length > 0 ||
+                formContentTypes.length > 0 ||
+                formChannelIds.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormPlatforms([]);
+                    setFormContentTypes([]);
+                    setFormChannelIds([]);
+                  }}
+                  className="text-[11px] text-primary hover:underline"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-[11px] text-muted-foreground">Platforms</p>
+              <div className="flex flex-wrap gap-1.5">
+                {SUPPORTED_PLATFORMS.map((p) => {
+                  const active = formPlatforms.includes(p);
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() =>
+                        setFormPlatforms((prev) =>
+                          prev.includes(p) ? prev.filter((i) => i !== p) : [...prev, p]
+                        )
+                      }
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] ${
+                        active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "bg-card text-muted-foreground"
+                      }`}
+                    >
+                      <PlatformGlyph platform={p} className="h-3 w-3 shrink-0" />
+                      {PLATFORM_META[p].name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-[11px] text-muted-foreground">Content Formats</p>
+              <div className="flex flex-wrap gap-1.5">
+                {FILTER_CONTENT_TYPES.map((ct) => {
+                  const active = formContentTypes.includes(ct);
+                  return (
+                    <button
+                      key={ct}
+                      type="button"
+                      onClick={() =>
+                        setFormContentTypes((prev) =>
+                          prev.includes(ct) ? prev.filter((i) => i !== ct) : [...prev, ct]
+                        )
+                      }
+                      className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${
+                        active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "bg-card text-muted-foreground"
+                      }`}
+                    >
+                      {ct}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {channels.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-[11px] text-muted-foreground">Specific Channels</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {channels.map((ch) => {
+                    const active = formChannelIds.includes(ch.id);
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() =>
+                          setFormChannelIds((prev) =>
+                            prev.includes(ch.id)
+                              ? prev.filter((i) => i !== ch.id)
+                              : [...prev, ch.id]
+                          )
+                        }
+                        className={`rounded-md border px-2 py-0.5 text-[11px] ${
+                          active
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "bg-card text-muted-foreground"
+                        }`}
+                      >
+                        @{ch.username} ({ch.platform})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="space-y-1">
             <label className="text-xs font-medium">Custom Headers (optional, Key: Value per line)</label>
             <Textarea
@@ -819,6 +1021,19 @@ export default function WebhooksPage() {
               <option value="queue">Add to Next Queue Slot</option>
               <option value="publish_now">Publish Immediately</option>
               <option value="draft">Save as Draft</option>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Default Format &amp; Platform Preset</label>
+            <Select
+              value={inPresetId}
+              onChange={(e) => setInPresetId(e.target.value)}
+            >
+              {INBOUND_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
             </Select>
           </div>
           <div className="space-y-1.5">

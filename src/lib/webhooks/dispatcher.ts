@@ -1,5 +1,5 @@
 import { store } from "@/lib/db/store";
-import type { WebhookEventType } from "@/lib/db/types";
+import type { ContentType, Platform, WebhookEventType } from "@/lib/db/types";
 import { signWebhookPayload } from "@/lib/security/crypto";
 
 export interface WebhookDispatchInput {
@@ -89,9 +89,35 @@ export async function deliverWebhookPayload(params: {
 export async function dispatchWorkspaceWebhook(input: WebhookDispatchInput): Promise<void> {
   try {
     const webhooks = await store.listWebhooks(input.workspaceId);
-    const matching = webhooks.filter(
-      (w) => w.isActive && w.events.includes(input.event)
-    );
+    const evPlatform =
+      typeof input.data.platform === "string" ? (input.data.platform as Platform) : null;
+    const evContentType =
+      typeof input.data.content_type === "string"
+        ? (input.data.content_type as ContentType)
+        : null;
+    const evChannelId =
+      typeof input.data.channel_id === "string" ? input.data.channel_id : null;
+
+    const matching = webhooks.filter((w) => {
+      if (!w.isActive || !w.events.includes(input.event)) return false;
+
+      const pFilter = w.platformsFilter || [];
+      if (pFilter.length > 0) {
+        if (!evPlatform || !pFilter.includes(evPlatform)) return false;
+      }
+
+      const ctFilter = w.contentTypesFilter || [];
+      if (ctFilter.length > 0) {
+        if (!evContentType || !ctFilter.includes(evContentType)) return false;
+      }
+
+      const chFilter = w.channelIdsFilter || [];
+      if (chFilter.length > 0) {
+        if (!evChannelId || !chFilter.includes(evChannelId)) return false;
+      }
+
+      return true;
+    });
     if (matching.length === 0) return;
 
     const payload: Record<string, unknown> = {

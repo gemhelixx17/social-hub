@@ -1,5 +1,5 @@
 import { getAppBaseUrl, isMockMode } from "@/lib/utils";
-import { PLATFORM_LIMITS, validateForPlatform } from "./constraints";
+import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
   ConnectedAccountProfile,
@@ -155,12 +155,24 @@ export const youtubeAdapter: PlatformAdapter = {
       throw new Error(issues[0].message);
     }
 
+    const opts = payload.platformOptions?.youtube;
+    const effectiveType = resolveEffectiveContentType(
+      "youtube",
+      payload.contentType,
+      payload.platformOptions
+    );
+    const title =
+      opts?.title?.trim() ||
+      payload.title?.trim() ||
+      payload.caption.split("\n")[0]?.slice(0, 95) ||
+      "New Video";
+
     if (isMockMode()) {
       if (payload.caption.includes("[FAIL]")) {
         throw new Error("Simulated YouTube Data API v3 upload error (triggered by [FAIL]).");
       }
       const videoId = `yt_${Date.now().toString(36)}`;
-      const isShort = payload.contentType === "shorts";
+      const isShort = effectiveType === "shorts";
       return {
         platformPostId: videoId,
         platformPostUrl: isShort
@@ -170,7 +182,14 @@ export const youtubeAdapter: PlatformAdapter = {
           id: videoId,
           mock: true,
           uploadProtocol: "resumable",
-          contentType: payload.contentType,
+          contentType: effectiveType,
+          platformDetails: {
+            title: isShort && !title.includes("#Shorts") ? `${title} #Shorts` : title,
+            privacyStatus: opts?.privacy_status ?? "public",
+            tags: opts?.tags ?? [],
+            madeForKids: opts?.made_for_kids ?? false,
+            thumbnailUrl: opts?.thumbnail_url ?? null,
+          },
         },
       };
     }
@@ -179,11 +198,6 @@ export const youtubeAdapter: PlatformAdapter = {
     if (!videoMedia) {
       throw new Error("YouTube requires a video file.");
     }
-
-    const title =
-      payload.title?.trim() ||
-      payload.caption.split("\n")[0]?.slice(0, 95) ||
-      "New Video";
 
     // Step 1: Initiate YouTube Data API v3 resumable upload session
     const initRes = await fetch(`${YT_UPLOAD}?uploadType=resumable&part=snippet,status`, {
@@ -195,13 +209,14 @@ export const youtubeAdapter: PlatformAdapter = {
       },
       body: JSON.stringify({
         snippet: {
-          title: payload.contentType === "shorts" && !title.includes("#Shorts") ? `${title} #Shorts` : title,
+          title: effectiveType === "shorts" && !title.includes("#Shorts") ? `${title} #Shorts` : title,
           description: payload.caption,
-          categoryId: "22",
+          tags: opts?.tags,
+          categoryId: opts?.category_id || "22",
         },
         status: {
-          privacyStatus: "public",
-          selfDeclaredMadeForKids: false,
+          privacyStatus: opts?.privacy_status || "public",
+          selfDeclaredMadeForKids: opts?.made_for_kids ?? false,
         },
       }),
     });

@@ -3,9 +3,14 @@ import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth/session";
 import { store } from "@/lib/db/store";
 import type { PostStatus } from "@/lib/db/types";
+import { resolveEffectiveContentType } from "@/lib/platforms/constraints";
 import { enqueuePostPublish, ensureMockSchedulerLoop } from "@/lib/queue/dispatcher";
 import { computeNextQueueSlot } from "@/lib/scheduling/slots";
 import { verifyCsrfOrigin } from "@/lib/security/csrf";
+import {
+  contentTypeSchema,
+  platformOptionsSchema,
+} from "@/lib/validation/platform-options";
 import { dispatchWorkspaceWebhook } from "@/lib/webhooks/dispatcher";
 
 const mediaSchema = z.object({
@@ -21,7 +26,8 @@ const createPostSchema = z.object({
   caption: z.string().default(""),
   mediaUrls: z.array(mediaSchema).default([]),
   firstComment: z.string().nullable().optional(),
-  contentType: z.enum(["post", "reels", "story", "video", "shorts", "text"]).default("post"),
+  contentType: contentTypeSchema.default("post"),
+  platformOptions: platformOptionsSchema,
   title: z.string().nullable().optional(),
   mode: z.enum(["draft", "pending_approval", "publish_now", "schedule", "queue"]).default("draft"),
   scheduledAt: z.string().nullable().optional(),
@@ -126,7 +132,8 @@ export async function POST(request: NextRequest) {
     mediaUrls: data.mediaUrls,
     firstComment: data.firstComment ?? null,
     contentType: data.contentType,
-    title: data.title ?? null,
+    platformOptions: data.platformOptions || {},
+    title: data.platformOptions?.youtube?.title || data.title || null,
     status,
     scheduledAt,
     channels: selectedChannels,
@@ -138,6 +145,13 @@ export async function POST(request: NextRequest) {
     await enqueuePostPublish(auth.session.workspace.id, created.id);
   } else if (status === "scheduled" || status === "queued") {
     for (const pc of created.postChannels) {
+      const effectiveType = pc.channel
+        ? resolveEffectiveContentType(
+            pc.channel.platform,
+            created.contentType,
+            created.platformOptions
+          )
+        : created.contentType;
       await dispatchWorkspaceWebhook({
         workspaceId: auth.session.workspace.id,
         event: "post.scheduled",
@@ -145,6 +159,7 @@ export async function POST(request: NextRequest) {
           post_id: created.id,
           channel_id: pc.channelId,
           platform: pc.channel?.platform || "unknown",
+          content_type: effectiveType,
           status: created.status,
           scheduled_at: created.scheduledAt,
           url: null,

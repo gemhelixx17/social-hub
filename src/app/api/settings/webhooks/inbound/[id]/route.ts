@@ -3,11 +3,17 @@ import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth/session";
 import { store } from "@/lib/db/store";
 import { verifyCsrfOrigin } from "@/lib/security/csrf";
+import {
+  contentTypeSchema,
+  platformOptionsSchema,
+} from "@/lib/validation/platform-options";
 
 const patchInboundSchema = z.object({
   name: z.string().min(2).max(80).optional(),
   defaultChannelIds: z.array(z.string()).optional(),
   defaultMode: z.enum(["publish_now", "queue", "draft"]).optional(),
+  defaultContentType: contentTypeSchema.optional(),
+  presetPlatformOptions: platformOptionsSchema,
   isActive: z.boolean().optional(),
 });
 

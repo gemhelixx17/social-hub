@@ -1,5 +1,5 @@
 import { getAppBaseUrl, isMockMode } from "@/lib/utils";
-import { PLATFORM_LIMITS, validateForPlatform } from "./constraints";
+import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
   ConnectedAccountProfile,
@@ -168,6 +168,13 @@ export const instagramAdapter: PlatformAdapter = {
       );
     }
 
+    const opts = payload.platformOptions?.instagram;
+    const effectiveType = resolveEffectiveContentType(
+      "instagram",
+      payload.contentType,
+      payload.platformOptions
+    );
+
     if (isMockMode()) {
       if (payload.caption.includes("[FAIL]")) {
         throw new Error("Simulated Instagram Graph API publish error (triggered by [FAIL]).");
@@ -175,12 +182,21 @@ export const instagramAdapter: PlatformAdapter = {
       const id = `ig_media_${Date.now()}`;
       return {
         platformPostId: id,
-        platformPostUrl: `https://instagram.com/p/${id}`,
+        platformPostUrl:
+          effectiveType === "reels"
+            ? `https://instagram.com/reel/${id}`
+            : `https://instagram.com/p/${id}`,
         rawResponse: {
           id,
           mock: true,
-          mediaType: payload.contentType,
+          contentType: effectiveType,
           linkedPageId: channel.metadata.linkedFacebookPageId,
+          platformDetails: {
+            shareToFeed: opts?.share_to_feed ?? true,
+            coverUrl: opts?.cover_url ?? null,
+            collaborators: opts?.collaborators ?? [],
+            altText: opts?.alt_text ?? null,
+          },
         },
       };
     }
@@ -188,18 +204,23 @@ export const instagramAdapter: PlatformAdapter = {
     const igUserId = channel.metadata.igBusinessAccountId || channel.platformUserId;
     const media = payload.mediaUrls[0];
 
-    const containerBody: Record<string, string> = {
+    const containerBody: Record<string, unknown> = {
       caption: payload.caption,
       access_token: channel.accessToken,
     };
-    if (payload.contentType === "reels" || media.type === "video") {
-      containerBody.media_type = payload.contentType === "story" ? "STORIES" : "REELS";
+    if (effectiveType === "reels" || media.type === "video") {
+      containerBody.media_type = effectiveType === "story" ? "STORIES" : "REELS";
       containerBody.video_url = media.url;
+      if (opts?.share_to_feed !== undefined) containerBody.share_to_feed = opts.share_to_feed;
+      if (opts?.cover_url) containerBody.cover_url = opts.cover_url;
+      if (opts?.collaborators?.length) containerBody.collaborators = opts.collaborators;
     } else {
-      if (payload.contentType === "story") {
+      if (effectiveType === "story") {
         containerBody.media_type = "STORIES";
       }
       containerBody.image_url = media.url;
+      if (opts?.alt_text) containerBody.alt_text = opts.alt_text;
+      if (opts?.collaborators?.length) containerBody.collaborators = opts.collaborators;
     }
 
     const containerRes = await fetch(`${META_GRAPH}/${igUserId}/media`, {

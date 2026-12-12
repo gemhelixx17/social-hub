@@ -2,9 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth/session";
 import { store } from "@/lib/db/store";
-import { ALL_WEBHOOK_EVENTS } from "@/lib/db/types";
+import {
+  ALL_WEBHOOK_EVENTS,
+  SUPPORTED_PLATFORMS,
+  type Platform,
+} from "@/lib/db/types";
 import { generateWebhookSecret } from "@/lib/security/crypto";
 import { verifyCsrfOrigin } from "@/lib/security/csrf";
+import { contentTypeSchema } from "@/lib/validation/platform-options";
 
 const createWebhookSchema = z.object({
   url: z.string().url("Valid HTTPS or HTTP webhook URL is required"),
@@ -12,6 +17,12 @@ const createWebhookSchema = z.object({
   events: z
     .array(z.enum(ALL_WEBHOOK_EVENTS as [string, ...string[]]))
     .min(1, "Select at least 1 webhook event"),
+  platformsFilter: z
+    .array(z.enum(SUPPORTED_PLATFORMS as [Platform, ...Platform[]]))
+    .optional()
+    .default([]),
+  contentTypesFilter: z.array(contentTypeSchema).optional().default([]),
+  channelIdsFilter: z.array(z.string()).optional().default([]),
   customHeaders: z.record(z.string(), z.string()).optional(),
 });
 
@@ -50,6 +61,9 @@ export async function POST(request: NextRequest) {
     url: parsed.data.url,
     description: parsed.data.description?.trim() || null,
     events: parsed.data.events as typeof ALL_WEBHOOK_EVENTS,
+    platformsFilter: parsed.data.platformsFilter,
+    contentTypesFilter: parsed.data.contentTypesFilter,
+    channelIdsFilter: parsed.data.channelIdsFilter,
     customHeaders: parsed.data.customHeaders || {},
     secret: generateWebhookSecret(),
     isActive: true,

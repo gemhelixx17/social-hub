@@ -1,6 +1,7 @@
 import { store } from "@/lib/db/store";
-import type { PostWithRelations } from "@/lib/db/types";
+import type { Platform, PostWithRelations } from "@/lib/db/types";
 import { getPlatformAdapter, hydrateDecryptedChannel } from "@/lib/platforms";
+import { resolveEffectiveContentType } from "@/lib/platforms/constraints";
 import { decryptSecret, encryptSecret } from "@/lib/security/crypto";
 import { dispatchWorkspaceWebhook } from "@/lib/webhooks/dispatcher";
 
@@ -13,6 +14,20 @@ function isTokenNearExpiry(expiresAt: string | null): boolean {
   return expiryMs <= Date.now() + 5 * 60 * 1000;
 }
 
+function getPlatformFirstComment(
+  platform: Platform,
+  fallback: string | null,
+  platformOptions?: PostWithRelations["platformOptions"]
+): string | null {
+  if (platform === "instagram" && platformOptions?.instagram?.first_comment) {
+    return platformOptions.instagram.first_comment;
+  }
+  if (platform === "facebook" && platformOptions?.facebook?.first_comment) {
+    return platformOptions.facebook.first_comment;
+  }
+  return fallback;
+}
+
 export async function publishSinglePost(
   workspaceId: string,
   postId: string
@@ -21,6 +36,17 @@ export async function publishSinglePost(
   if (!post) return null;
 
   await store.updatePost(workspaceId, postId, { status: "publishing" });
+
+  await dispatchWorkspaceWebhook({
+    workspaceId,
+    event: "post.publishing",
+    data: {
+      post_id: post.id,
+      status: "publishing",
+      content_type: post.contentType,
+      url: null,
+    },
+  });
 
   let successCount = 0;
   let failureCount = 0;
@@ -49,6 +75,11 @@ export async function publishSinglePost(
     }
 
     const adapter = getPlatformAdapter(rawChannel.platform);
+    const effectiveType = resolveEffectiveContentType(
+      rawChannel.platform,
+      post.contentType,
+      post.platformOptions
+    );
     let activeChannel = rawChannel;
 
     // Auto-refresh expired or soon-expiring tokens when platform supports refresh
@@ -72,6 +103,17 @@ export async function publishSinglePost(
           status: "connected",
         });
         if (updated) activeChannel = updated;
+
+        await dispatchWorkspaceWebhook({
+          workspaceId,
+          event: "channel.token_refreshed",
+          data: {
+            channel_id: activeChannel.id,
+            platform: activeChannel.platform,
+            username: activeChannel.username,
+            status: "connected",
+          },
+        });
       } catch (refreshErr) {
         await store.updateChannel(workspaceId, activeChannel.id, { status: "needs_reconnect" });
         const msg =
@@ -95,6 +137,29 @@ export async function publishSinglePost(
 
     const decryptedChannel = hydrateDecryptedChannel(activeChannel);
     const captionToUse = pc.perChannelCaption?.trim() || post.caption;
+    const firstCommentToUse = getPlatformFirstComment(
+      activeChannel.platform,
+      post.firstComment,
+      post.platformOptions
+    );
+
+    if (
+      (effectiveType === "reels" || effectiveType === "shorts" || effectiveType === "video") &&
+      ["instagram", "youtube", "tiktok"].includes(activeChannel.platform)
+    ) {
+      await dispatchWorkspaceWebhook({
+        workspaceId,
+        event: "post.media_processing",
+        data: {
+          post_id: post.id,
+          channel_id: activeChannel.id,
+          platform: activeChannel.platform,
+          content_type: effectiveType,
+          status: "processing",
+          url: null,
+        },
+      });
+    }
 
     let published = false;
     let lastError = "Unknown publishing error";
@@ -106,18 +171,19 @@ export async function publishSinglePost(
         const result = await adapter.publish(decryptedChannel, {
           caption: captionToUse,
           mediaUrls: post.mediaUrls,
-          contentType: post.contentType,
-          firstComment: post.firstComment,
+          contentType: effectiveType,
+          firstComment: firstCommentToUse,
           title: post.title,
+          platformOptions: post.platformOptions,
         });
 
         let firstCommentStatus: Record<string, unknown> | undefined;
-        if (post.firstComment && adapter.config.supportsFirstComment) {
+        if (firstCommentToUse && adapter.config.supportsFirstComment) {
           try {
             const cmt = await adapter.comment(
               decryptedChannel,
               result.platformPostId,
-              post.firstComment
+              firstCommentToUse
             );
             firstCommentStatus = { firstCommentId: cmt.platformCommentId };
           } catch (cmtErr) {
@@ -154,8 +220,10 @@ export async function publishSinglePost(
             post_id: post.id,
             channel_id: activeChannel.id,
             platform: activeChannel.platform,
+            content_type: effectiveType,
             status: "published",
             url: result.platformPostUrl,
+            platform_details: result.rawResponse,
           },
         });
 
@@ -192,6 +260,7 @@ export async function publishSinglePost(
           post_id: post.id,
           channel_id: activeChannel.id,
           platform: activeChannel.platform,
+          content_type: effectiveType,
           status: "failed",
           error: lastError,
           url: null,

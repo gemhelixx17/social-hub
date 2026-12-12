@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { authenticateV1Request } from "@/lib/api/v1-auth";
+import { assertChannelAllowed, authenticateV1Request } from "@/lib/api/v1-auth";
 import { store } from "@/lib/db/store";
 import { getPlatformAdapter, hydrateDecryptedChannel } from "@/lib/platforms";
 import { dispatchWorkspaceWebhook } from "@/lib/webhooks/dispatcher";
@@ -18,7 +18,16 @@ export async function GET(request: NextRequest) {
   const channelId = request.nextUrl.searchParams.get("channel_id") || undefined;
   const postId = request.nextUrl.searchParams.get("post_id") || undefined;
 
-  const localComments = await store.listComments(auth.ctx.workspaceId, channelId);
+  if (channelId) {
+    const forbidden = await assertChannelAllowed(auth.ctx, channelId);
+    if (forbidden) return forbidden;
+  }
+
+  let localComments = await store.listComments(auth.ctx.workspaceId, channelId);
+  const allowedIds = auth.ctx.apiKey.allowedChannelIds || [];
+  if (allowedIds.length > 0) {
+    localComments = localComments.filter((c) => allowedIds.includes(c.channelId));
+  }
   let remoteComments: Array<{
     platformCommentId: string;
     platformPostId: string;
@@ -64,6 +73,9 @@ export async function POST(request: NextRequest) {
       400
     );
   }
+
+  const forbidden = await assertChannelAllowed(auth.ctx, parsed.data.channel_id);
+  if (forbidden) return forbidden;
 
   const channel = await store.getChannel(auth.ctx.workspaceId, parsed.data.channel_id);
   if (!channel) {

@@ -4,6 +4,7 @@ import type {
   ContentType,
   MediaItem,
   Platform,
+  PlatformOptionsMap,
 } from "@/lib/db/types";
 
 export interface PlatformLimitsConfig {
@@ -36,6 +37,7 @@ export interface PlatformValidationInput {
   mediaUrls: MediaItem[];
   contentType: ContentType;
   title?: string | null;
+  platformOptions?: PlatformOptionsMap;
 }
 
 export interface DecryptedChannel extends ChannelRecord {
@@ -79,6 +81,7 @@ export interface PublishPayload {
   contentType: ContentType;
   firstComment?: string | null;
   title?: string | null;
+  platformOptions?: PlatformOptionsMap;
 }
 
 export interface PublishResult {

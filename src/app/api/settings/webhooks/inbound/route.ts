@@ -4,11 +4,17 @@ import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth/session";
 import { store } from "@/lib/db/store";
 import { verifyCsrfOrigin } from "@/lib/security/csrf";
+import {
+  contentTypeSchema,
+  platformOptionsSchema,
+} from "@/lib/validation/platform-options";
 
 const createInboundSchema = z.object({
   name: z.string().min(2).max(80),
   defaultChannelIds: z.array(z.string().min(1)).default([]),
   defaultMode: z.enum(["publish_now", "queue", "draft"]).default("queue"),
+  defaultContentType: contentTypeSchema.optional().default("post"),
+  presetPlatformOptions: platformOptionsSchema.optional().default({}),
 });
 
 export async function GET(request: NextRequest) {
@@ -48,6 +54,8 @@ export async function POST(request: NextRequest) {
     token,
     defaultChannelIds: parsed.data.defaultChannelIds,
     defaultMode: parsed.data.defaultMode,
+    defaultContentType: parsed.data.defaultContentType,
+    presetPlatformOptions: parsed.data.presetPlatformOptions || {},
     isActive: true,
   });
 

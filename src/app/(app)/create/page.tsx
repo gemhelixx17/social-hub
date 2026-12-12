@@ -17,6 +17,9 @@ import {
   Save,
   FolderOpen,
   ShieldCheck,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +34,7 @@ import type {
   MediaAssetRecord,
   MediaItem,
   Platform,
+  PlatformOptionsMap,
 } from "@/lib/db/types";
 import { PLATFORM_LIMITS, validateForPlatform } from "@/lib/platforms/constraints";
 
@@ -63,6 +67,9 @@ export default function CreatePostPage() {
   const [activeCaptionTab, setActiveCaptionTab] = useState<string>("master");
   const [firstComment, setFirstComment] = useState("");
   const [contentType, setContentType] = useState<ContentType>("post");
+  const [platformOptions, setPlatformOptions] = useState<PlatformOptionsMap>({});
+  const [optionsExpanded, setOptionsExpanded] = useState(false);
+  const [activeOptionsPlatform, setActiveOptionsPlatform] = useState<Platform>("instagram");
   const [title, setTitle] = useState("");
   const [mediaUrls, setMediaUrls] = useState<MediaItem[]>([]);
   const [externalUrlInput, setExternalUrlInput] = useState("");
@@ -121,11 +128,19 @@ export default function CreatePostPage() {
     [channels, selectedIds]
   );
 
+  const selectedPlatforms = useMemo(
+    () => Array.from(new Set(selectedChannels.map((c) => c.platform))),
+    [selectedChannels]
+  );
+
   useEffect(() => {
     if (selectedChannels.length > 0 && !selectedChannels.some((c) => c.platform === previewPlatform)) {
       setPreviewPlatform(selectedChannels[0].platform);
     }
-  }, [selectedChannels, previewPlatform]);
+    if (selectedPlatforms.length > 0 && !selectedPlatforms.includes(activeOptionsPlatform)) {
+      setActiveOptionsPlatform(selectedPlatforms[0]);
+    }
+  }, [selectedChannels, selectedPlatforms, previewPlatform, activeOptionsPlatform]);
 
   // Auto-save drafts every 2s after edits when user has written something
   useEffect(() => {
@@ -138,6 +153,7 @@ export default function CreatePostPage() {
           mediaUrls,
           firstComment: firstComment || null,
           contentType,
+          platformOptions,
           title: title || null,
           status: "draft" as const,
           channels: selectedIds.map((channelId) => ({
@@ -167,7 +183,7 @@ export default function CreatePostPage() {
     }, 2000);
 
     return () => clearTimeout(timer);
-  }, [caption, mediaUrls, firstComment, contentType, title, selectedIds, perChannelCaptions, draftId]);
+  }, [caption, mediaUrls, firstComment, contentType, platformOptions, title, selectedIds, perChannelCaptions, draftId]);
 
   const toggleChannel = (id: string) => {
     setSelectedIds((prev) =>
@@ -227,11 +243,11 @@ export default function CreatePostPage() {
       const chCaption = perChannelCaptions[ch.id]?.trim() || caption;
       return validateForPlatform(
         ch.platform,
-        { caption: chCaption, mediaUrls, contentType, title },
+        { caption: chCaption, mediaUrls, contentType, title, platformOptions },
         ch
       );
     });
-  }, [selectedChannels, perChannelCaptions, caption, mediaUrls, contentType, title]);
+  }, [selectedChannels, perChannelCaptions, caption, mediaUrls, contentType, title, platformOptions]);
 
   const hasErrors = validationIssues.some((i) => i.level === "error");
 
@@ -300,6 +316,7 @@ export default function CreatePostPage() {
           mediaUrls,
           firstComment: supportsFirstComment && firstComment.trim() ? firstComment.trim() : null,
           contentType,
+          platformOptions,
           title: includesYouTube && title.trim() ? title.trim() : null,
           mode,
           scheduledAt: scheduledAtIso,
@@ -617,6 +634,533 @@ export default function CreatePostPage() {
                 </div>
               )}
             </div>
+
+            {/* 3b. Platform-Specific Options (Collapsible) */}
+            {selectedPlatforms.length > 0 && (
+              <div className="rounded-xl border bg-card">
+                <button
+                  type="button"
+                  onClick={() => setOptionsExpanded((v) => !v)}
+                  className="flex w-full items-center justify-between px-5 py-3.5 text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <SlidersHorizontal className="h-4 w-4 text-primary" />
+                    <span className="text-sm font-semibold">Platform-Specific Options</span>
+                    <span className="text-xs text-muted-foreground">
+                      (Reels, Shorts Title, Threads Chain, TikTok Privacy)
+                    </span>
+                  </div>
+                  {optionsExpanded ? (
+                    <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                  )}
+                </button>
+
+                {optionsExpanded && (
+                  <div className="space-y-4 border-t px-5 py-4">
+                    <div className="flex flex-wrap gap-1.5 border-b pb-2.5">
+                      {selectedPlatforms.map((platform) => (
+                        <button
+                          key={platform}
+                          type="button"
+                          onClick={() => setActiveOptionsPlatform(platform)}
+                          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
+                            activeOptionsPlatform === platform
+                              ? "bg-primary text-primary-foreground"
+                              : "text-muted-foreground hover:bg-secondary"
+                          }`}
+                        >
+                          <PlatformGlyph platform={platform} className="h-3.5 w-3.5 shrink-0" />
+                          {PLATFORM_META[platform].name}
+                        </button>
+                      ))}
+                    </div>
+
+                    {activeOptionsPlatform === "instagram" && (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">Instagram Format</label>
+                          <Select
+                            value={platformOptions.instagram?.content_type || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                instagram: {
+                                  ...prev.instagram,
+                                  content_type: (e.target.value || undefined) as
+                                    | "feed"
+                                    | "carousel"
+                                    | "reels"
+                                    | "story"
+                                    | undefined,
+                                },
+                              }))
+                            }
+                          >
+                            <option value="">Inherit Post Format ({contentType})</option>
+                            <option value="feed">Feed Post</option>
+                            <option value="carousel">Carousel Album</option>
+                            <option value="reels">Reels</option>
+                            <option value="story">Story</option>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">Collaborators (@handles)</label>
+                          <Input
+                            value={(platformOptions.instagram?.collaborators || []).join(", ")}
+                            onChange={(e) => {
+                              const cols = e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean);
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                instagram: { ...prev.instagram, collaborators: cols },
+                              }));
+                            }}
+                            placeholder="@partner, @brand"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">Reels Cover URL (Optional)</label>
+                          <Input
+                            value={platformOptions.instagram?.cover_url || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                instagram: { ...prev.instagram, cover_url: e.target.value || undefined },
+                              }))
+                            }
+                            placeholder="https://..."
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">Alt Text (Accessibility)</label>
+                          <Input
+                            value={platformOptions.instagram?.alt_text || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                instagram: { ...prev.instagram, alt_text: e.target.value || undefined },
+                              }))
+                            }
+                            placeholder="Describe image/video for screen readers..."
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 text-xs sm:col-span-2">
+                          <input
+                            type="checkbox"
+                            checked={platformOptions.instagram?.share_to_feed ?? true}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                instagram: { ...prev.instagram, share_to_feed: e.target.checked },
+                              }))
+                            }
+                          />
+                          Share Reels to Instagram Profile Feed Grid
+                        </label>
+                      </div>
+                    )}
+
+                    {activeOptionsPlatform === "facebook" && (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">Facebook Page Format</label>
+                          <Select
+                            value={platformOptions.facebook?.content_type || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                facebook: {
+                                  ...prev.facebook,
+                                  content_type: (e.target.value || undefined) as
+                                    | "post"
+                                    | "carousel"
+                                    | "reels"
+                                    | "story"
+                                    | "link"
+                                    | undefined,
+                                },
+                              }))
+                            }
+                          >
+                            <option value="">Inherit Post Format ({contentType})</option>
+                            <option value="post">Standard Page Post</option>
+                            <option value="carousel">Multi-Photo Carousel</option>
+                            <option value="reels">Facebook Reels</option>
+                            <option value="story">Page Story</option>
+                            <option value="link">Link Preview Post</option>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">Call To Action Label</label>
+                          <Input
+                            value={platformOptions.facebook?.call_to_action || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                facebook: {
+                                  ...prev.facebook,
+                                  call_to_action: e.target.value || undefined,
+                                },
+                              }))
+                            }
+                            placeholder="LEARN_MORE, SHOP_NOW, SIGN_UP"
+                          />
+                        </div>
+                        <div className="space-y-1 sm:col-span-2">
+                          <label className="text-xs font-medium">Link URL (for Link Post)</label>
+                          <Input
+                            value={platformOptions.facebook?.link_url || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                facebook: {
+                                  ...prev.facebook,
+                                  link_url: e.target.value || undefined,
+                                },
+                              }))
+                            }
+                            placeholder="https://example.com/landing-page"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {activeOptionsPlatform === "threads" && (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <div className="space-y-1">
+                            <label className="text-xs font-medium">Threads Format</label>
+                            <Select
+                              value={platformOptions.threads?.content_type || ""}
+                              onChange={(e) =>
+                                setPlatformOptions((prev) => ({
+                                  ...prev,
+                                  threads: {
+                                    ...prev.threads,
+                                    content_type: (e.target.value || undefined) as
+                                      | "text"
+                                      | "post"
+                                      | "carousel"
+                                      | "thread_chain"
+                                      | undefined,
+                                  },
+                                }))
+                              }
+                            >
+                              <option value="">Inherit ({contentType})</option>
+                              <option value="text">Text Post</option>
+                              <option value="post">Image / Video Post</option>
+                              <option value="carousel">Carousel</option>
+                              <option value="thread_chain">Thread Chain (Utas)</option>
+                            </Select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-medium">Who Can Reply</label>
+                            <Select
+                              value={platformOptions.threads?.reply_control || "everyone"}
+                              onChange={(e) =>
+                                setPlatformOptions((prev) => ({
+                                  ...prev,
+                                  threads: {
+                                    ...prev.threads,
+                                    reply_control: e.target.value as
+                                      | "everyone"
+                                      | "accounts_you_follow"
+                                      | "mentioned_only",
+                                  },
+                                }))
+                              }
+                            >
+                              <option value="everyone">Everyone</option>
+                              <option value="accounts_you_follow">Profiles you follow</option>
+                              <option value="mentioned_only">Mentioned only</option>
+                            </Select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-medium">Topic Tag</label>
+                            <Input
+                              value={platformOptions.threads?.topic_tag || ""}
+                              onChange={(e) =>
+                                setPlatformOptions((prev) => ({
+                                  ...prev,
+                                  threads: {
+                                    ...prev.threads,
+                                    topic_tag: e.target.value || undefined,
+                                  },
+                                }))
+                              }
+                              placeholder="TechIndonesia"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 rounded-lg border bg-background/60 p-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-medium">
+                              Thread Chain Items ({(platformOptions.threads?.thread_items || []).length} follow-up replies)
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setPlatformOptions((prev) => ({
+                                  ...prev,
+                                  threads: {
+                                    ...prev.threads,
+                                    content_type: "thread_chain",
+                                    thread_items: [
+                                      ...(prev.threads?.thread_items || []),
+                                      { text: "" },
+                                    ],
+                                  },
+                                }))
+                              }
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              Add Thread Item
+                            </Button>
+                          </div>
+                          {(platformOptions.threads?.thread_items || []).map((item, idx) => (
+                            <div key={idx} className="flex items-start gap-2">
+                              <span className="pt-2 font-mono text-[11px] text-muted-foreground">
+                                #{idx + 2}
+                              </span>
+                              <Textarea
+                                rows={2}
+                                value={item.text}
+                                onChange={(e) => {
+                                  const next = [...(platformOptions.threads?.thread_items || [])];
+                                  next[idx] = { ...next[idx], text: e.target.value };
+                                  setPlatformOptions((prev) => ({
+                                    ...prev,
+                                    threads: { ...prev.threads, thread_items: next },
+                                  }));
+                                }}
+                                placeholder="Follow-up thread post (max 500 chars)..."
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = (platformOptions.threads?.thread_items || []).filter(
+                                    (_, i) => i !== idx
+                                  );
+                                  setPlatformOptions((prev) => ({
+                                    ...prev,
+                                    threads: { ...prev.threads, thread_items: next },
+                                  }));
+                                }}
+                                className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary hover:text-red-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeOptionsPlatform === "youtube" && (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">YouTube Format</label>
+                          <Select
+                            value={platformOptions.youtube?.content_type || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                youtube: {
+                                  ...prev.youtube,
+                                  content_type: (e.target.value || undefined) as
+                                    | "shorts"
+                                    | "video"
+                                    | undefined,
+                                },
+                              }))
+                            }
+                          >
+                            <option value="">Inherit ({contentType})</option>
+                            <option value="shorts">YouTube Shorts (&lt;= 60s)</option>
+                            <option value="video">Long-Form Video</option>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">Privacy Status</label>
+                          <Select
+                            value={platformOptions.youtube?.privacy_status || "public"}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                youtube: {
+                                  ...prev.youtube,
+                                  privacy_status: e.target.value as "public" | "unlisted" | "private",
+                                },
+                              }))
+                            }
+                          >
+                            <option value="public">Public</option>
+                            <option value="unlisted">Unlisted</option>
+                            <option value="private">Private</option>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">YouTube Title Override</label>
+                          <Input
+                            value={platformOptions.youtube?.title || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                youtube: { ...prev.youtube, title: e.target.value || undefined },
+                              }))
+                            }
+                            placeholder={title || "Max 100 characters"}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">SEO Tags (comma-separated)</label>
+                          <Input
+                            value={(platformOptions.youtube?.tags || []).join(", ")}
+                            onChange={(e) => {
+                              const tags = e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean);
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                youtube: { ...prev.youtube, tags },
+                              }));
+                            }}
+                            placeholder="nextjs, automation, tutorial"
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 text-xs sm:col-span-2">
+                          <input
+                            type="checkbox"
+                            checked={platformOptions.youtube?.made_for_kids ?? false}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                youtube: { ...prev.youtube, made_for_kids: e.target.checked },
+                              }))
+                            }
+                          />
+                          Made for Kids (COPPA)
+                        </label>
+                      </div>
+                    )}
+
+                    {activeOptionsPlatform === "tiktok" && (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">TikTok Format</label>
+                          <Select
+                            value={platformOptions.tiktok?.content_type || ""}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                tiktok: {
+                                  ...prev.tiktok,
+                                  content_type: (e.target.value || undefined) as
+                                    | "video"
+                                    | "photo"
+                                    | undefined,
+                                },
+                              }))
+                            }
+                          >
+                            <option value="">Inherit ({contentType})</option>
+                            <option value="video">TikTok Video / Shorts</option>
+                            <option value="photo">Photo Carousel</option>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium">Privacy Level</label>
+                          <Select
+                            value={platformOptions.tiktok?.privacy_level || "PUBLIC_TO_EVERYONE"}
+                            onChange={(e) =>
+                              setPlatformOptions((prev) => ({
+                                ...prev,
+                                tiktok: {
+                                  ...prev.tiktok,
+                                  privacy_level: e.target.value as
+                                    | "PUBLIC_TO_EVERYONE"
+                                    | "MUTUAL_FOLLOW_FRIENDS"
+                                    | "FOLLOWER_OF_CREATOR"
+                                    | "SELF_ONLY",
+                                },
+                              }))
+                            }
+                          >
+                            <option value="PUBLIC_TO_EVERYONE">Everyone (Public)</option>
+                            <option value="MUTUAL_FOLLOW_FRIENDS">Friends</option>
+                            <option value="FOLLOWER_OF_CREATOR">Followers</option>
+                            <option value="SELF_ONLY">Private (Only Me)</option>
+                          </Select>
+                        </div>
+                        <div className="flex flex-wrap gap-4 text-xs sm:col-span-2">
+                          <label className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={platformOptions.tiktok?.disable_comment ?? false}
+                              onChange={(e) =>
+                                setPlatformOptions((prev) => ({
+                                  ...prev,
+                                  tiktok: { ...prev.tiktok, disable_comment: e.target.checked },
+                                }))
+                              }
+                            />
+                            Disable Comments
+                          </label>
+                          <label className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={platformOptions.tiktok?.disable_duet ?? false}
+                              onChange={(e) =>
+                                setPlatformOptions((prev) => ({
+                                  ...prev,
+                                  tiktok: { ...prev.tiktok, disable_duet: e.target.checked },
+                                }))
+                              }
+                            />
+                            Disable Duet
+                          </label>
+                          <label className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={platformOptions.tiktok?.disable_stitch ?? false}
+                              onChange={(e) =>
+                                setPlatformOptions((prev) => ({
+                                  ...prev,
+                                  tiktok: { ...prev.tiktok, disable_stitch: e.target.checked },
+                                }))
+                              }
+                            />
+                            Disable Stitch
+                          </label>
+                          <label className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={platformOptions.tiktok?.is_aigc ?? false}
+                              onChange={(e) =>
+                                setPlatformOptions((prev) => ({
+                                  ...prev,
+                                  tiktok: { ...prev.tiktok, is_aigc: e.target.checked },
+                                }))
+                              }
+                            />
+                            Label AI-Generated (AIGC)
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Validation Warnings / Errors */}
             {validationIssues.length > 0 && (

@@ -3,6 +3,10 @@ import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth/session";
 import { store } from "@/lib/db/store";
 import { verifyCsrfOrigin } from "@/lib/security/csrf";
+import {
+  contentTypeSchema,
+  platformOptionsSchema,
+} from "@/lib/validation/platform-options";
 
 const updatePostSchema = z.object({
   caption: z.string().optional(),
@@ -19,7 +23,8 @@ const updatePostSchema = z.object({
     )
     .optional(),
   firstComment: z.string().nullable().optional(),
-  contentType: z.enum(["post", "reels", "story", "video", "shorts", "text"]).optional(),
+  contentType: contentTypeSchema.optional(),
+  platformOptions: platformOptionsSchema,
   title: z.string().nullable().optional(),
   status: z.enum(["draft", "scheduled", "queued"]).optional(),
   scheduledAt: z.string().nullable().optional(),

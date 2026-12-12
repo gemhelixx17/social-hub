@@ -14,6 +14,7 @@ import type {
   MediaAssetRecord,
   MessageRecord,
   MockDatabase,
+  PlatformOptionsMap,
   PostChannelRecord,
   PostMetricRecord,
   PostRecord,
@@ -40,22 +41,34 @@ function normalizeMockDb(rawDb: Partial<MockDatabase>): MockDatabase {
     channels: rawDb.channels ?? defaults.channels,
     posts: (rawDb.posts ?? defaults.posts).map((p) => ({
       ...p,
+      platformOptions: p.platformOptions ?? {},
       approvalNote: p.approvalNote ?? null,
     })),
     postChannels: rawDb.postChannels ?? defaults.postChannels,
     publishLogs: rawDb.publishLogs ?? defaults.publishLogs,
-    apiKeys: rawDb.apiKeys ?? defaults.apiKeys,
+    apiKeys: (rawDb.apiKeys ?? defaults.apiKeys).map((k) => ({
+      ...k,
+      platformScopes: k.platformScopes ?? ["*"],
+      allowedChannelIds: k.allowedChannelIds ?? [],
+    })),
     apiKeyUsageLogs: rawDb.apiKeyUsageLogs ?? defaults.apiKeyUsageLogs,
     webhooks: (rawDb.webhooks ?? defaults.webhooks).map((w) => ({
       ...w,
       description: w.description ?? null,
+      platformsFilter: w.platformsFilter ?? [],
+      contentTypesFilter: w.contentTypesFilter ?? [],
+      channelIdsFilter: w.channelIdsFilter ?? [],
       customHeaders: w.customHeaders ?? {},
     })),
     webhookDeliveries: (rawDb.webhookDeliveries ?? defaults.webhookDeliveries).map((d) => ({
       ...d,
       durationMs: d.durationMs ?? null,
     })),
-    inboundWebhooks: rawDb.inboundWebhooks ?? defaults.inboundWebhooks,
+    inboundWebhooks: (rawDb.inboundWebhooks ?? defaults.inboundWebhooks).map((iw) => ({
+      ...iw,
+      defaultContentType: iw.defaultContentType ?? "post",
+      presetPlatformOptions: iw.presetPlatformOptions ?? {},
+    })),
     comments: rawDb.comments ?? defaults.comments,
     messages: rawDb.messages ?? defaults.messages,
     postMetrics: rawDb.postMetrics ?? defaults.postMetrics,
@@ -752,8 +765,10 @@ export const store = {
       mediaUrls: (p.mediaUrls ?? []) as unknown as PostRecord["mediaUrls"],
       firstComment: p.firstComment,
       contentType: p.contentType as PostRecord["contentType"],
+      platformOptions: ((p as unknown as { platformOptions?: PlatformOptionsMap }).platformOptions ??
+        {}) as PlatformOptionsMap,
       title: p.title,
-      status: p.status,
+      status: p.status as PostStatus,
       approvalNote: p.approvalNote,
       scheduledAt: p.scheduledAt ? p.scheduledAt.toISOString() : null,
       publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,
@@ -817,6 +832,7 @@ export const store = {
     mediaUrls: PostRecord["mediaUrls"];
     firstComment?: string | null;
     contentType?: PostRecord["contentType"];
+    platformOptions?: PlatformOptionsMap;
     title?: string | null;
     status: PostStatus;
     approvalNote?: string | null;
@@ -833,6 +849,7 @@ export const store = {
         mediaUrls: input.mediaUrls,
         firstComment: input.firstComment ?? null,
         contentType: input.contentType ?? "post",
+        platformOptions: input.platformOptions ?? {},
         title: input.title ?? null,
         status: input.status,
         approvalNote: input.approvalNote ?? null,
@@ -870,18 +887,19 @@ export const store = {
         mediaUrls: input.mediaUrls as unknown as object[],
         firstComment: input.firstComment ?? null,
         contentType: input.contentType ?? "post",
+        platformOptions: (input.platformOptions ?? {}) as object,
         title: input.title ?? null,
-        status: input.status,
+        status: input.status as never,
         approvalNote: input.approvalNote ?? null,
         scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : null,
         postChannels: {
           create: input.channels.map((c) => ({
             channelId: c.channelId,
             perChannelCaption: c.perChannelCaption ?? null,
-            status: input.status,
+            status: input.status as never,
           })),
         },
-      },
+      } as never,
     });
     const hydrated = await this.getPost(input.workspaceId, created.id);
     if (!hydrated) throw new Error("Failed to load created post");
@@ -896,6 +914,7 @@ export const store = {
       mediaUrls?: PostRecord["mediaUrls"];
       firstComment?: string | null;
       contentType?: PostRecord["contentType"];
+      platformOptions?: PlatformOptionsMap;
       title?: string | null;
       status?: PostStatus;
       approvalNote?: string | null;
@@ -917,6 +936,7 @@ export const store = {
         mediaUrls: patch.mediaUrls ?? existing.mediaUrls,
         firstComment: patch.firstComment !== undefined ? patch.firstComment : existing.firstComment,
         contentType: patch.contentType ?? existing.contentType,
+        platformOptions: patch.platformOptions ?? existing.platformOptions ?? {},
         title: patch.title !== undefined ? patch.title : existing.title,
         status: nextStatus,
         approvalNote:
@@ -961,8 +981,9 @@ export const store = {
         mediaUrls: patch.mediaUrls ? (patch.mediaUrls as unknown as object[]) : undefined,
         firstComment: patch.firstComment,
         contentType: patch.contentType,
+        platformOptions: patch.platformOptions ? (patch.platformOptions as object) : undefined,
         title: patch.title,
-        status: patch.status,
+        status: patch.status as never,
         approvalNote: patch.approvalNote,
         scheduledAt:
           patch.scheduledAt !== undefined
@@ -976,7 +997,7 @@ export const store = {
               ? new Date(patch.publishedAt)
               : null
             : undefined,
-      },
+      } as never,
     });
     if (patch.channels) {
       await prisma.postChannel.deleteMany({ where: { postId } });
@@ -1046,8 +1067,10 @@ export const store = {
       mediaUrls: (p.mediaUrls ?? []) as unknown as PostRecord["mediaUrls"],
       firstComment: p.firstComment,
       contentType: p.contentType as PostRecord["contentType"],
+      platformOptions: ((p as unknown as { platformOptions?: PlatformOptionsMap }).platformOptions ??
+        {}) as PlatformOptionsMap,
       title: p.title,
-      status: p.status,
+      status: p.status as PostStatus,
       approvalNote: p.approvalNote,
       scheduledAt: p.scheduledAt ? p.scheduledAt.toISOString() : null,
       publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,
@@ -1158,6 +1181,10 @@ export const store = {
     return rows.map((r) => ({
       ...r,
       scopes: (r.scopes ?? []) as ApiKeyRecord["scopes"],
+      platformScopes: ((r as unknown as { platformScopes?: ApiKeyRecord["platformScopes"] })
+        .platformScopes ?? ["*"]) as ApiKeyRecord["platformScopes"],
+      allowedChannelIds: ((r as unknown as { allowedChannelIds?: string[] })
+        .allowedChannelIds ?? []) as string[],
       lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
       expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
       createdAt: r.createdAt.toISOString(),
@@ -1174,6 +1201,10 @@ export const store = {
     return {
       ...r,
       scopes: (r.scopes ?? []) as ApiKeyRecord["scopes"],
+      platformScopes: ((r as unknown as { platformScopes?: ApiKeyRecord["platformScopes"] })
+        .platformScopes ?? ["*"]) as ApiKeyRecord["platformScopes"],
+      allowedChannelIds: ((r as unknown as { allowedChannelIds?: string[] })
+        .allowedChannelIds ?? []) as string[],
       lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
       expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
       createdAt: r.createdAt.toISOString(),
@@ -1203,13 +1234,19 @@ export const store = {
         keyPrefix: input.keyPrefix,
         keyHash: input.keyHash,
         scopes: input.scopes as unknown as string[],
+        platformScopes: input.platformScopes as unknown as string[],
+        allowedChannelIds: input.allowedChannelIds as unknown as string[],
         expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
         isActive: input.isActive,
-      },
+      } as never,
     });
     return {
       ...created,
       scopes: (created.scopes ?? []) as ApiKeyRecord["scopes"],
+      platformScopes: ((created as unknown as { platformScopes?: ApiKeyRecord["platformScopes"] })
+        .platformScopes ?? input.platformScopes) as ApiKeyRecord["platformScopes"],
+      allowedChannelIds: ((created as unknown as { allowedChannelIds?: string[] })
+        .allowedChannelIds ?? input.allowedChannelIds) as string[],
       lastUsedAt: created.lastUsedAt ? created.lastUsedAt.toISOString() : null,
       expiresAt: created.expiresAt ? created.expiresAt.toISOString() : null,
       createdAt: created.createdAt.toISOString(),
@@ -1222,7 +1259,15 @@ export const store = {
     patch: Partial<
       Pick<
         ApiKeyRecord,
-        "name" | "keyPrefix" | "keyHash" | "scopes" | "isActive" | "lastUsedAt" | "expiresAt"
+        | "name"
+        | "keyPrefix"
+        | "keyHash"
+        | "scopes"
+        | "platformScopes"
+        | "allowedChannelIds"
+        | "isActive"
+        | "lastUsedAt"
+        | "expiresAt"
       >
     >
   ): Promise<ApiKeyRecord | null> {
@@ -1241,6 +1286,12 @@ export const store = {
       data: {
         ...patch,
         scopes: patch.scopes ? (patch.scopes as unknown as string[]) : undefined,
+        platformScopes: patch.platformScopes
+          ? (patch.platformScopes as unknown as string[])
+          : undefined,
+        allowedChannelIds: patch.allowedChannelIds
+          ? (patch.allowedChannelIds as unknown as string[])
+          : undefined,
         lastUsedAt: patch.lastUsedAt ? new Date(patch.lastUsedAt) : undefined,
         expiresAt:
           patch.expiresAt !== undefined
@@ -1248,11 +1299,15 @@ export const store = {
               ? new Date(patch.expiresAt)
               : null
             : undefined,
-      },
+      } as never,
     });
     return {
       ...updated,
       scopes: (updated.scopes ?? []) as ApiKeyRecord["scopes"],
+      platformScopes: ((updated as unknown as { platformScopes?: ApiKeyRecord["platformScopes"] })
+        .platformScopes ?? ["*"]) as ApiKeyRecord["platformScopes"],
+      allowedChannelIds: ((updated as unknown as { allowedChannelIds?: string[] })
+        .allowedChannelIds ?? []) as string[],
       lastUsedAt: updated.lastUsedAt ? updated.lastUsedAt.toISOString() : null,
       expiresAt: updated.expiresAt ? updated.expiresAt.toISOString() : null,
       createdAt: updated.createdAt.toISOString(),
@@ -1338,6 +1393,13 @@ export const store = {
     return rows.map((w) => ({
       ...w,
       events: (w.events ?? []) as WebhookRecord["events"],
+      platformsFilter: ((w as unknown as { platformsFilter?: WebhookRecord["platformsFilter"] })
+        .platformsFilter ?? []) as WebhookRecord["platformsFilter"],
+      contentTypesFilter: ((
+        w as unknown as { contentTypesFilter?: WebhookRecord["contentTypesFilter"] }
+      ).contentTypesFilter ?? []) as WebhookRecord["contentTypesFilter"],
+      channelIdsFilter: ((w as unknown as { channelIdsFilter?: string[] }).channelIdsFilter ??
+        []) as string[],
       customHeaders: (w.customHeaders ?? {}) as Record<string, string>,
       createdAt: w.createdAt.toISOString(),
       deliveries: w.deliveries.map((d) => ({
@@ -1358,6 +1420,13 @@ export const store = {
     return {
       ...w,
       events: (w.events ?? []) as WebhookRecord["events"],
+      platformsFilter: ((w as unknown as { platformsFilter?: WebhookRecord["platformsFilter"] })
+        .platformsFilter ?? []) as WebhookRecord["platformsFilter"],
+      contentTypesFilter: ((
+        w as unknown as { contentTypesFilter?: WebhookRecord["contentTypesFilter"] }
+      ).contentTypesFilter ?? []) as WebhookRecord["contentTypesFilter"],
+      channelIdsFilter: ((w as unknown as { channelIdsFilter?: string[] }).channelIdsFilter ??
+        []) as string[],
       customHeaders: (w.customHeaders ?? {}) as Record<string, string>,
       createdAt: w.createdAt.toISOString(),
     };
@@ -1378,14 +1447,20 @@ export const store = {
         url: input.url,
         description: input.description,
         events: input.events as unknown as string[],
+        platformsFilter: input.platformsFilter as unknown as string[],
+        contentTypesFilter: input.contentTypesFilter as unknown as string[],
+        channelIdsFilter: input.channelIdsFilter as unknown as string[],
         customHeaders: input.customHeaders as object,
         secret: input.secret,
         isActive: input.isActive,
-      },
+      } as never,
     });
     return {
       ...created,
       events: (created.events ?? []) as WebhookRecord["events"],
+      platformsFilter: input.platformsFilter,
+      contentTypesFilter: input.contentTypesFilter,
+      channelIdsFilter: input.channelIdsFilter,
       customHeaders: (created.customHeaders ?? {}) as Record<string, string>,
       createdAt: created.createdAt.toISOString(),
     };
@@ -1395,7 +1470,18 @@ export const store = {
     workspaceId: string,
     webhookId: string,
     patch: Partial<
-      Pick<WebhookRecord, "url" | "description" | "events" | "customHeaders" | "isActive" | "secret">
+      Pick<
+        WebhookRecord,
+        | "url"
+        | "description"
+        | "events"
+        | "platformsFilter"
+        | "contentTypesFilter"
+        | "channelIdsFilter"
+        | "customHeaders"
+        | "isActive"
+        | "secret"
+      >
     >
   ): Promise<WebhookRecord | null> {
     if (isMockMode()) {
@@ -1418,12 +1504,24 @@ export const store = {
         isActive: patch.isActive,
         secret: patch.secret,
         events: patch.events ? (patch.events as unknown as string[]) : undefined,
+        platformsFilter: patch.platformsFilter
+          ? (patch.platformsFilter as unknown as string[])
+          : undefined,
+        contentTypesFilter: patch.contentTypesFilter
+          ? (patch.contentTypesFilter as unknown as string[])
+          : undefined,
+        channelIdsFilter: patch.channelIdsFilter
+          ? (patch.channelIdsFilter as unknown as string[])
+          : undefined,
         customHeaders: patch.customHeaders ? (patch.customHeaders as object) : undefined,
-      },
+      } as never,
     });
     return {
       ...updated,
       events: (updated.events ?? []) as WebhookRecord["events"],
+      platformsFilter: patch.platformsFilter ?? existing.platformsFilter,
+      contentTypesFilter: patch.contentTypesFilter ?? existing.contentTypesFilter,
+      channelIdsFilter: patch.channelIdsFilter ?? existing.channelIdsFilter,
       customHeaders: (updated.customHeaders ?? {}) as Record<string, string>,
       createdAt: updated.createdAt.toISOString(),
     };
@@ -1534,6 +1632,10 @@ export const store = {
       ...r,
       defaultChannelIds: (r.defaultChannelIds ?? []) as string[],
       defaultMode: r.defaultMode as InboundWebhookRecord["defaultMode"],
+      defaultContentType: ((r as unknown as { defaultContentType?: InboundWebhookRecord["defaultContentType"] })
+        .defaultContentType ?? "post") as InboundWebhookRecord["defaultContentType"],
+      presetPlatformOptions: ((r as unknown as { presetOptions?: PlatformOptionsMap })
+        .presetOptions ?? {}) as PlatformOptionsMap,
       lastTriggeredAt: r.lastTriggeredAt ? r.lastTriggeredAt.toISOString() : null,
       createdAt: r.createdAt.toISOString(),
     }));
@@ -1550,6 +1652,10 @@ export const store = {
       ...r,
       defaultChannelIds: (r.defaultChannelIds ?? []) as string[],
       defaultMode: r.defaultMode as InboundWebhookRecord["defaultMode"],
+      defaultContentType: ((r as unknown as { defaultContentType?: InboundWebhookRecord["defaultContentType"] })
+        .defaultContentType ?? "post") as InboundWebhookRecord["defaultContentType"],
+      presetPlatformOptions: ((r as unknown as { presetOptions?: PlatformOptionsMap })
+        .presetOptions ?? {}) as PlatformOptionsMap,
       lastTriggeredAt: r.lastTriggeredAt ? r.lastTriggeredAt.toISOString() : null,
       createdAt: r.createdAt.toISOString(),
     };
@@ -1579,13 +1685,17 @@ export const store = {
         token: input.token,
         defaultChannelIds: input.defaultChannelIds as unknown as string[],
         defaultMode: input.defaultMode,
+        defaultContentType: input.defaultContentType,
+        presetOptions: input.presetPlatformOptions as object,
         isActive: input.isActive,
-      },
+      } as never,
     });
     return {
       ...created,
       defaultChannelIds: (created.defaultChannelIds ?? []) as string[],
       defaultMode: created.defaultMode as InboundWebhookRecord["defaultMode"],
+      defaultContentType: input.defaultContentType,
+      presetPlatformOptions: input.presetPlatformOptions,
       lastTriggeredAt: null,
       createdAt: created.createdAt.toISOString(),
     };
@@ -1594,7 +1704,12 @@ export const store = {
   async updateInboundWebhook(
     workspaceId: string,
     id: string,
-    patch: Partial<Pick<InboundWebhookRecord, "name" | "defaultChannelIds" | "defaultMode" | "isActive">>
+    patch: Partial<
+      Pick<
+        InboundWebhookRecord,
+        "name" | "defaultChannelIds" | "defaultMode" | "defaultContentType" | "presetPlatformOptions" | "isActive"
+      >
+    >
   ): Promise<InboundWebhookRecord | null> {
     if (isMockMode()) {
       const db = ensureMockDb();
@@ -1616,13 +1731,25 @@ export const store = {
           ? (patch.defaultChannelIds as unknown as string[])
           : undefined,
         defaultMode: patch.defaultMode,
+        defaultContentType: patch.defaultContentType,
+        presetOptions: patch.presetPlatformOptions
+          ? (patch.presetPlatformOptions as object)
+          : undefined,
         isActive: patch.isActive,
-      },
+      } as never,
     });
     return {
       ...updated,
       defaultChannelIds: (updated.defaultChannelIds ?? []) as string[],
       defaultMode: updated.defaultMode as InboundWebhookRecord["defaultMode"],
+      defaultContentType:
+        patch.defaultContentType ??
+        (((updated as unknown as { defaultContentType?: InboundWebhookRecord["defaultContentType"] })
+          .defaultContentType ?? "post") as InboundWebhookRecord["defaultContentType"]),
+      presetPlatformOptions:
+        patch.presetPlatformOptions ??
+        (((updated as unknown as { presetOptions?: PlatformOptionsMap }).presetOptions ??
+          {}) as PlatformOptionsMap),
       lastTriggeredAt: updated.lastTriggeredAt ? updated.lastTriggeredAt.toISOString() : null,
       createdAt: updated.createdAt.toISOString(),
     };

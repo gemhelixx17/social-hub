@@ -7,8 +7,14 @@ export async function GET(request: NextRequest) {
   const auth = await authenticateV1Request(request, "channels:read");
   if ("response" in auth) return auth.response;
 
-  const channels = await store.listChannels(auth.ctx.workspaceId);
+  const allowedIds = auth.ctx.apiKey.allowedChannelIds || [];
+  const allChannels = await store.listChannels(auth.ctx.workspaceId);
+  const filtered =
+    allowedIds.length > 0
+      ? allChannels.filter((ch) => allowedIds.includes(ch.id))
+      : allChannels;
+
   return auth.ctx.respondSuccess({
-    channels: channels.map(sanitizeChannelForClient),
+    channels: filtered.map(sanitizeChannelForClient),
   });
 }

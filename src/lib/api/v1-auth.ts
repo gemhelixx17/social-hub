@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { store } from "@/lib/db/store";
-import type { ApiKeyRecord, ApiKeyScope } from "@/lib/db/types";
+import type {
+  ApiKeyRecord,
+  ApiKeyScope,
+  ContentType,
+  Platform,
+  PlatformActionScope,
+} from "@/lib/db/types";
+import { normalizeScopeContentType } from "@/lib/platforms/constraints";
 import { sha256 } from "@/lib/security/crypto";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 
@@ -162,4 +169,48 @@ export async function authenticateV1Request(
       },
     },
   };
+}
+
+export async function assertChannelAllowed(
+  ctx: V1AuthContext,
+  channelId: string
+): Promise<NextResponse | null> {
+  const allowedIds = ctx.apiKey.allowedChannelIds || [];
+  if (allowedIds.length === 0 || allowedIds.includes(channelId)) {
+    return null;
+  }
+  return ctx.respondError(
+    "FORBIDDEN_CHANNEL",
+    `This API key is not authorized for channel "${channelId}".`,
+    403
+  );
+}
+
+export async function assertPlatformActionAllowed(
+  ctx: V1AuthContext,
+  platform: Platform,
+  contentType: ContentType
+): Promise<NextResponse | null> {
+  const scopes = ctx.apiKey.platformScopes || ["*"];
+  if (
+    scopes.length === 0 ||
+    scopes.includes("*") ||
+    scopes.includes(`${platform}:*` as PlatformActionScope)
+  ) {
+    return null;
+  }
+
+  const normalized = normalizeScopeContentType(platform, contentType);
+  const direct = `${platform}:${contentType}` as PlatformActionScope;
+  const canonical = `${platform}:${normalized}` as PlatformActionScope;
+
+  if (scopes.includes(canonical) || scopes.includes(direct)) {
+    return null;
+  }
+
+  return ctx.respondError(
+    "FORBIDDEN_PLATFORM_ACTION",
+    `API key platform scope does not allow "${platform}:${normalized}".`,
+    403
+  );
 }

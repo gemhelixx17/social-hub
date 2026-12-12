@@ -1,6 +1,11 @@
 import { NextRequest } from "next/server";
-import { authenticateV1Request } from "@/lib/api/v1-auth";
+import {
+  assertChannelAllowed,
+  assertPlatformActionAllowed,
+  authenticateV1Request,
+} from "@/lib/api/v1-auth";
 import { store } from "@/lib/db/store";
+import { resolveEffectiveContentType } from "@/lib/platforms/constraints";
 import { enqueuePostPublish } from "@/lib/queue/dispatcher";
 
 export async function POST(
@@ -14,6 +19,24 @@ export async function POST(
   const existing = await store.getPost(auth.ctx.workspaceId, id);
   if (!existing) {
     return auth.ctx.respondError("NOT_FOUND", `Post "${id}" not found.`, 404);
+  }
+
+  for (const pc of existing.postChannels) {
+    const forbiddenChannel = await assertChannelAllowed(auth.ctx, pc.channelId);
+    if (forbiddenChannel) return forbiddenChannel;
+    if (pc.channel) {
+      const effectiveType = resolveEffectiveContentType(
+        pc.channel.platform,
+        existing.contentType,
+        existing.platformOptions
+      );
+      const forbiddenAction = await assertPlatformActionAllowed(
+        auth.ctx,
+        pc.channel.platform,
+        effectiveType
+      );
+      if (forbiddenAction) return forbiddenAction;
+    }
   }
 
   await store.updatePost(auth.ctx.workspaceId, id, {

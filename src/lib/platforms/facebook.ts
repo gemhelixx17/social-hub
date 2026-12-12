@@ -1,5 +1,5 @@
 import { getAppBaseUrl, isMockMode } from "@/lib/utils";
-import { PLATFORM_LIMITS, validateForPlatform } from "./constraints";
+import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
   ConnectedAccountProfile,
@@ -143,6 +143,13 @@ export const facebookAdapter: PlatformAdapter = {
       throw new Error(issues[0].message);
     }
 
+    const opts = payload.platformOptions?.facebook;
+    const effectiveType = resolveEffectiveContentType(
+      "facebook",
+      payload.contentType,
+      payload.platformOptions
+    );
+
     if (isMockMode()) {
       if (payload.caption.includes("[FAIL]")) {
         throw new Error("Simulated Meta Graph API error (triggered by [FAIL] marker).");
@@ -154,8 +161,13 @@ export const facebookAdapter: PlatformAdapter = {
         rawResponse: {
           id: postId,
           mock: true,
-          contentType: payload.contentType,
+          contentType: effectiveType,
           mediaCount: payload.mediaUrls.length,
+          platformDetails: {
+            linkUrl: opts?.link_url ?? null,
+            callToAction: opts?.call_to_action ?? null,
+            published: opts?.published ?? true,
+          },
         },
       };
     }
@@ -163,9 +175,11 @@ export const facebookAdapter: PlatformAdapter = {
     const pageId = channel.metadata.pageId || channel.platformUserId;
     const firstMedia = payload.mediaUrls[0];
     let endpoint = `${META_GRAPH}/${pageId}/feed`;
-    const body: Record<string, string> = {
+    const body: Record<string, unknown> = {
       message: payload.caption,
       access_token: channel.accessToken,
+      ...(opts?.link_url ? { link: opts.link_url } : {}),
+      ...(opts?.published !== undefined ? { published: opts.published } : {}),
     };
 
     if (firstMedia?.type === "image") {
