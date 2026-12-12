@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input, Select, Textarea } from "@/components/ui/input";
-import { PlatformIcon, PLATFORM_META } from "@/components/platforms/PlatformBadge";
+import { PlatformGlyph, PlatformIcon, PLATFORM_META } from "@/components/platforms/PlatformBadge";
 import { PlatformPreview } from "@/components/composer/PlatformPreview";
 import { useToast } from "@/components/ui/toast";
 import type { ChannelRecord, ContentType, MediaItem, Platform } from "@/lib/db/types";
@@ -401,7 +401,7 @@ export default function CreatePostPage() {
                         : "text-muted-foreground hover:bg-secondary"
                     }`}
                   >
-                    <span>{PLATFORM_META[ch.platform].short}</span>
+                    <PlatformGlyph platform={ch.platform} className="h-3.5 w-3.5 shrink-0" />
                     <span className="max-w-[100px] truncate">{ch.username}</span>
                     {perChannelCaptions[ch.id]?.trim() && (
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -445,6 +445,7 @@ export default function CreatePostPage() {
                     const over = len > max;
                     return (
                       <Badge key={ch.id} variant={over ? "destructive" : "secondary"}>
+                        <PlatformGlyph platform={ch.platform} className="h-3 w-3 shrink-0" />
                         {PLATFORM_META[ch.platform].name}: {len} / {max}
                       </Badge>
                     );
@@ -631,12 +632,13 @@ export default function CreatePostPage() {
                       key={p}
                       type="button"
                       onClick={() => setPreviewPlatform(p)}
-                      className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                         previewPlatform === p
                           ? "border-primary bg-primary text-primary-foreground"
                           : "bg-background text-muted-foreground hover:text-foreground"
                       }`}
                     >
+                      <PlatformGlyph platform={p} className="h-3.5 w-3.5 shrink-0" />
                       {PLATFORM_LIMITS[p].displayName}
                     </button>
                   )
