@@ -247,7 +247,7 @@ export default function ApiDocsPage() {
             <div className="flex items-center gap-2.5 pt-1">
               <BookOpen className="h-6 w-6 text-primary" />
               <h1 className="text-2xl font-bold tracking-tight">
-                VibeBridge Public API v1 &amp; Full-Platform Scopes
+                Sosmed Hub Public API v1 &amp; Full-Platform Scopes
               </h1>
             </div>
             <p className="text-sm text-muted-foreground">

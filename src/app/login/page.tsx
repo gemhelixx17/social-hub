@@ -57,7 +57,7 @@ export default function LoginPage() {
             <Sparkles className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-tight">VibeBridge</h1>
+            <h1 className="text-xl font-bold tracking-tight">Sosmed Hub</h1>
             <p className="text-xs text-muted-foreground">
               Social Media Management & Publishing API
             </p>

@@ -1,4 +1,4 @@
-# VibeBridge — Social Media Management & Publishing API
+# Sosmed Hub — Social Media Management & Publishing API
 
 A focused, API-first social media management platform for solo creators, small teams, and automators. Connect social accounts once, compose & preview content once, schedule across a drag-and-drop calendar or queue, and automate publishing & comments via a scoped REST API and HMAC-signed webhooks.
 

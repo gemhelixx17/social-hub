@@ -233,7 +233,7 @@ export function AppShell({ children, user, workspace, mockMode = true }: AppShel
             </div>
             <div>
               <span className="block text-sm font-bold tracking-tight text-foreground">
-                VibeBridge
+                Sosmed Hub
               </span>
               <span className="block text-[11px] text-muted-foreground">
                 {workspace?.name || "Studio"}
@@ -258,7 +258,7 @@ export function AppShell({ children, user, workspace, mockMode = true }: AppShel
           />
           <aside className="relative z-10 flex w-72 flex-col border-r bg-card">
             <div className="flex h-16 items-center justify-between border-b px-4">
-              <span className="text-sm font-bold">VibeBridge</span>
+              <span className="text-sm font-bold">Sosmed Hub</span>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
@@ -283,7 +283,7 @@ export function AppShell({ children, user, workspace, mockMode = true }: AppShel
             <Menu className="h-4 w-4" />
             Menu
           </button>
-          <span className="text-sm font-bold">VibeBridge</span>
+          <span className="text-sm font-bold">Sosmed Hub</span>
           {mockMode ? <Badge variant="warning">MOCK</Badge> : <span />}
         </header>
         <main className="flex-1 p-4 sm:p-6 lg:p-8">

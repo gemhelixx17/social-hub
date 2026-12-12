@@ -3,7 +3,7 @@ import "./globals.css";
 import { ToastProvider } from "@/components/ui/toast";
 
 export const metadata: Metadata = {
-  title: "VibeBridge — Social Media Management & Publishing API",
+  title: "Sosmed Hub — Social Media Management & Publishing API",
   description:
     "Connect Instagram, Facebook, Threads, YouTube, and TikTok once. Create, schedule, queue, and automate publishing from one workspace.",
 };
