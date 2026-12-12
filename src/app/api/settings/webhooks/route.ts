@@ -1,0 +1,55 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireApiAuth } from "@/lib/auth/session";
+import { store } from "@/lib/db/store";
+import { ALL_WEBHOOK_EVENTS } from "@/lib/db/types";
+import { generateWebhookSecret } from "@/lib/security/crypto";
+import { verifyCsrfOrigin } from "@/lib/security/csrf";
+
+const createWebhookSchema = z.object({
+  url: z.string().url("Valid HTTPS or HTTP webhook URL is required"),
+  events: z
+    .array(z.enum(ALL_WEBHOOK_EVENTS as [string, ...string[]]))
+    .min(1, "Select at least 1 webhook event"),
+});
+
+export async function GET(request: NextRequest) {
+  const auth = await requireApiAuth(request);
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  const webhooks = await store.listWebhooks(auth.session.workspace.id);
+  return NextResponse.json({ webhooks });
+}
+
+export async function POST(request: NextRequest) {
+  if (!verifyCsrfOrigin(request)) {
+    return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+  }
+  const auth = await requireApiAuth(request);
+  if ("errorResponse" in auth) return auth.errorResponse;
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const parsed = createWebhookSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || "Invalid webhook configuration" },
+      { status: 400 }
+    );
+  }
+
+  const created = await store.createWebhook({
+    workspaceId: auth.session.workspace.id,
+    url: parsed.data.url,
+    events: parsed.data.events as typeof ALL_WEBHOOK_EVENTS,
+    secret: generateWebhookSecret(),
+    isActive: true,
+  });
+
+  return NextResponse.json({ webhook: created }, { status: 201 });
+}
