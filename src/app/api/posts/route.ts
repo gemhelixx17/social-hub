@@ -23,7 +23,7 @@ const createPostSchema = z.object({
   firstComment: z.string().nullable().optional(),
   contentType: z.enum(["post", "reels", "story", "video", "shorts", "text"]).default("post"),
   title: z.string().nullable().optional(),
-  mode: z.enum(["draft", "publish_now", "schedule", "queue"]).default("draft"),
+  mode: z.enum(["draft", "pending_approval", "publish_now", "schedule", "queue"]).default("draft"),
   scheduledAt: z.string().nullable().optional(),
   channels: z
     .array(
@@ -96,7 +96,9 @@ export async function POST(request: NextRequest) {
   let status: PostStatus = "draft";
   let scheduledAt: string | null = data.scheduledAt ?? null;
 
-  if (data.mode === "publish_now") {
+  if (data.mode === "pending_approval") {
+    status = "pending_approval";
+  } else if (data.mode === "publish_now") {
     status = "publishing";
     scheduledAt = new Date().toISOString();
   } else if (data.mode === "schedule") {
@@ -130,7 +132,9 @@ export async function POST(request: NextRequest) {
     channels: selectedChannels,
   });
 
-  if (data.mode === "publish_now") {
+  if (data.mode === "pending_approval") {
+    status = "pending_approval";
+  } else if (data.mode === "publish_now") {
     await enqueuePostPublish(auth.session.workspace.id, created.id);
   } else if (status === "scheduled" || status === "queued") {
     for (const pc of created.postChannels) {

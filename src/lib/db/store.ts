@@ -1,16 +1,21 @@
 import fs from "fs";
 import path from "path";
+import bcrypt from "bcryptjs";
 import { generateId, isMockMode } from "@/lib/utils";
 import { prisma } from "./prisma";
 import { buildDefaultSeedDatabase } from "./seed-data";
 import type {
   ApiKeyRecord,
   ApiKeyUsageLogRecord,
+  ChannelMetricRecord,
   ChannelRecord,
   CommentRecord,
+  InboundWebhookRecord,
   MediaAssetRecord,
+  MessageRecord,
   MockDatabase,
   PostChannelRecord,
+  PostMetricRecord,
   PostRecord,
   PostStatus,
   PostWithRelations,
@@ -18,11 +23,46 @@ import type {
   UserRecord,
   WebhookDeliveryRecord,
   WebhookRecord,
+  WorkspaceMemberWithUser,
   WorkspaceRecord,
+  WorkspaceRole,
 } from "./types";
 
 const DATA_DIR = path.join(process.cwd(), ".data");
 const DB_FILE = path.join(DATA_DIR, "mock-db.json");
+
+function normalizeMockDb(rawDb: Partial<MockDatabase>): MockDatabase {
+  const defaults = buildDefaultSeedDatabase();
+  return {
+    users: rawDb.users ?? defaults.users,
+    workspaces: rawDb.workspaces ?? defaults.workspaces,
+    workspaceMembers: rawDb.workspaceMembers ?? defaults.workspaceMembers,
+    channels: rawDb.channels ?? defaults.channels,
+    posts: (rawDb.posts ?? defaults.posts).map((p) => ({
+      ...p,
+      approvalNote: p.approvalNote ?? null,
+    })),
+    postChannels: rawDb.postChannels ?? defaults.postChannels,
+    publishLogs: rawDb.publishLogs ?? defaults.publishLogs,
+    apiKeys: rawDb.apiKeys ?? defaults.apiKeys,
+    apiKeyUsageLogs: rawDb.apiKeyUsageLogs ?? defaults.apiKeyUsageLogs,
+    webhooks: (rawDb.webhooks ?? defaults.webhooks).map((w) => ({
+      ...w,
+      description: w.description ?? null,
+      customHeaders: w.customHeaders ?? {},
+    })),
+    webhookDeliveries: (rawDb.webhookDeliveries ?? defaults.webhookDeliveries).map((d) => ({
+      ...d,
+      durationMs: d.durationMs ?? null,
+    })),
+    inboundWebhooks: rawDb.inboundWebhooks ?? defaults.inboundWebhooks,
+    comments: rawDb.comments ?? defaults.comments,
+    messages: rawDb.messages ?? defaults.messages,
+    postMetrics: rawDb.postMetrics ?? defaults.postMetrics,
+    channelMetrics: rawDb.channelMetrics ?? defaults.channelMetrics,
+    mediaAssets: rawDb.mediaAssets ?? defaults.mediaAssets,
+  };
+}
 
 function ensureMockDb(): MockDatabase {
   if (!fs.existsSync(DATA_DIR)) {
@@ -35,7 +75,7 @@ function ensureMockDb(): MockDatabase {
   }
   const raw = fs.readFileSync(DB_FILE, "utf8");
   try {
-    return JSON.parse(raw) as MockDatabase;
+    return normalizeMockDb(JSON.parse(raw) as Partial<MockDatabase>);
   } catch {
     const seed = buildDefaultSeedDatabase();
     fs.writeFileSync(DB_FILE, JSON.stringify(seed, null, 2), "utf8");
@@ -279,14 +319,19 @@ export const store = {
       const keyIds = db.apiKeys.filter((k) => k.workspaceId === workspaceId).map((k) => k.id);
 
       db.publishLogs = db.publishLogs.filter((l) => !pcIds.includes(l.postChannelId));
+      db.postMetrics = db.postMetrics.filter((m) => !pcIds.includes(m.postChannelId));
       db.postChannels = db.postChannels.filter((pc) => !postIds.includes(pc.postId));
       db.posts = db.posts.filter((p) => p.workspaceId !== workspaceId);
+      const chIds = db.channels.filter((c) => c.workspaceId === workspaceId).map((c) => c.id);
+      db.channelMetrics = db.channelMetrics.filter((m) => !chIds.includes(m.channelId));
       db.channels = db.channels.filter((c) => c.workspaceId !== workspaceId);
       db.webhookDeliveries = db.webhookDeliveries.filter((d) => !webhookIds.includes(d.webhookId));
       db.webhooks = db.webhooks.filter((w) => w.workspaceId !== workspaceId);
+      db.inboundWebhooks = db.inboundWebhooks.filter((w) => w.workspaceId !== workspaceId);
       db.apiKeyUsageLogs = db.apiKeyUsageLogs.filter((l) => !keyIds.includes(l.apiKeyId));
       db.apiKeys = db.apiKeys.filter((k) => k.workspaceId !== workspaceId);
       db.comments = db.comments.filter((c) => c.workspaceId !== workspaceId);
+      db.messages = db.messages.filter((m) => m.workspaceId !== workspaceId);
       db.mediaAssets = db.mediaAssets.filter((m) => m.workspaceId !== workspaceId);
       db.workspaceMembers = db.workspaceMembers.filter((m) => m.workspaceId !== workspaceId);
       db.workspaces = db.workspaces.filter((w) => w.id !== workspaceId);
@@ -295,6 +340,171 @@ export const store = {
       return;
     }
     await prisma.user.delete({ where: { id: userId } });
+  },
+
+  // ---------------- TEAM MEMBERS ----------------
+  async listWorkspaceMembers(workspaceId: string): Promise<WorkspaceMemberWithUser[]> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      return db.workspaceMembers
+        .filter((m) => m.workspaceId === workspaceId)
+        .map((m) => {
+          const u = db.users.find((usr) => usr.id === m.userId);
+          return {
+            ...m,
+            userName: u?.name || "Team Member",
+            userEmail: u?.email || "member@unknown",
+          };
+        });
+    }
+    const rows = await prisma.workspaceMember.findMany({
+      where: { workspaceId },
+      include: { user: true },
+      orderBy: { createdAt: "asc" },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceId: r.workspaceId,
+      userId: r.userId,
+      role: r.role,
+      createdAt: r.createdAt.toISOString(),
+      userName: r.user.name,
+      userEmail: r.user.email,
+    }));
+  },
+
+  async addWorkspaceMemberByEmail(input: {
+    workspaceId: string;
+    email: string;
+    name: string;
+    role: WorkspaceRole;
+  }): Promise<WorkspaceMemberWithUser> {
+    const email = input.email.trim().toLowerCase();
+    const now = new Date().toISOString();
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      let user = db.users.find((u) => u.email.toLowerCase() === email);
+      if (!user) {
+        user = {
+          id: generateId("usr"),
+          email,
+          passwordHash: bcrypt.hashSync("TempInvite123!", 10),
+          name: input.name.trim() || email.split("@")[0],
+          timezone: "UTC",
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.users.push(user);
+      }
+      const existingIdx = db.workspaceMembers.findIndex(
+        (m) => m.workspaceId === input.workspaceId && m.userId === user!.id
+      );
+      if (existingIdx !== -1) {
+        db.workspaceMembers[existingIdx].role = input.role;
+        saveMockDb(db);
+        return {
+          ...db.workspaceMembers[existingIdx],
+          userName: user.name,
+          userEmail: user.email,
+        };
+      }
+      const member = {
+        id: generateId("wm"),
+        workspaceId: input.workspaceId,
+        userId: user.id,
+        role: input.role,
+        createdAt: now,
+      };
+      db.workspaceMembers.push(member);
+      saveMockDb(db);
+      return { ...member, userName: user.name, userEmail: user.email };
+    }
+
+    let user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      user = await prisma.user.create({
+        data: {
+          email,
+          name: input.name.trim() || email.split("@")[0],
+          passwordHash: bcrypt.hashSync("TempInvite123!", 10),
+          timezone: "UTC",
+        },
+      });
+    }
+    const member = await prisma.workspaceMember.upsert({
+      where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: user.id } },
+      update: { role: input.role },
+      create: { workspaceId: input.workspaceId, userId: user.id, role: input.role },
+    });
+    return {
+      id: member.id,
+      workspaceId: member.workspaceId,
+      userId: member.userId,
+      role: member.role,
+      createdAt: member.createdAt.toISOString(),
+      userName: user.name,
+      userEmail: user.email,
+    };
+  },
+
+  async updateWorkspaceMemberRole(
+    workspaceId: string,
+    memberId: string,
+    role: WorkspaceRole
+  ): Promise<WorkspaceMemberWithUser | null> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.workspaceMembers.findIndex(
+        (m) => m.id === memberId && m.workspaceId === workspaceId
+      );
+      if (idx === -1) return null;
+      db.workspaceMembers[idx].role = role;
+      saveMockDb(db);
+      const u = db.users.find((usr) => usr.id === db.workspaceMembers[idx].userId);
+      return {
+        ...db.workspaceMembers[idx],
+        userName: u?.name || "Member",
+        userEmail: u?.email || "",
+      };
+    }
+    const existing = await prisma.workspaceMember.findFirst({
+      where: { id: memberId, workspaceId },
+    });
+    if (!existing) return null;
+    const updated = await prisma.workspaceMember.update({
+      where: { id: memberId },
+      data: { role },
+      include: { user: true },
+    });
+    return {
+      id: updated.id,
+      workspaceId: updated.workspaceId,
+      userId: updated.userId,
+      role: updated.role,
+      createdAt: updated.createdAt.toISOString(),
+      userName: updated.user.name,
+      userEmail: updated.user.email,
+    };
+  },
+
+  async removeWorkspaceMember(workspaceId: string, memberId: string): Promise<boolean> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.workspaceMembers.findIndex(
+        (m) => m.id === memberId && m.workspaceId === workspaceId
+      );
+      if (idx === -1) return false;
+      if (db.workspaceMembers[idx].role === "owner") return false;
+      db.workspaceMembers.splice(idx, 1);
+      saveMockDb(db);
+      return true;
+    }
+    const existing = await prisma.workspaceMember.findFirst({
+      where: { id: memberId, workspaceId },
+    });
+    if (!existing || existing.role === "owner") return false;
+    await prisma.workspaceMember.delete({ where: { id: memberId } });
+    return true;
   },
 
   // ---------------- CHANNELS ----------------
@@ -482,6 +692,7 @@ export const store = {
       if (idx === -1) return null;
       const [removed] = db.channels.splice(idx, 1);
       db.postChannels = db.postChannels.filter((pc) => pc.channelId !== channelId);
+      db.channelMetrics = db.channelMetrics.filter((m) => m.channelId !== channelId);
       saveMockDb(db);
       return removed;
     }
@@ -543,6 +754,7 @@ export const store = {
       contentType: p.contentType as PostRecord["contentType"],
       title: p.title,
       status: p.status,
+      approvalNote: p.approvalNote,
       scheduledAt: p.scheduledAt ? p.scheduledAt.toISOString() : null,
       publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,
       createdBy: p.createdBy,
@@ -607,6 +819,7 @@ export const store = {
     contentType?: PostRecord["contentType"];
     title?: string | null;
     status: PostStatus;
+    approvalNote?: string | null;
     scheduledAt?: string | null;
     channels: Array<{ channelId: string; perChannelCaption?: string | null }>;
   }): Promise<PostWithRelations> {
@@ -622,6 +835,7 @@ export const store = {
         contentType: input.contentType ?? "post",
         title: input.title ?? null,
         status: input.status,
+        approvalNote: input.approvalNote ?? null,
         scheduledAt: input.scheduledAt ?? null,
         publishedAt: null,
         createdBy: input.createdBy,
@@ -658,6 +872,7 @@ export const store = {
         contentType: input.contentType ?? "post",
         title: input.title ?? null,
         status: input.status,
+        approvalNote: input.approvalNote ?? null,
         scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : null,
         postChannels: {
           create: input.channels.map((c) => ({
@@ -683,6 +898,7 @@ export const store = {
       contentType?: PostRecord["contentType"];
       title?: string | null;
       status?: PostStatus;
+      approvalNote?: string | null;
       scheduledAt?: string | null;
       publishedAt?: string | null;
       channels?: Array<{ channelId: string; perChannelCaption?: string | null }>;
@@ -703,6 +919,8 @@ export const store = {
         contentType: patch.contentType ?? existing.contentType,
         title: patch.title !== undefined ? patch.title : existing.title,
         status: nextStatus,
+        approvalNote:
+          patch.approvalNote !== undefined ? patch.approvalNote : existing.approvalNote,
         scheduledAt: patch.scheduledAt !== undefined ? patch.scheduledAt : existing.scheduledAt,
         publishedAt: patch.publishedAt !== undefined ? patch.publishedAt : existing.publishedAt,
         updatedAt: now,
@@ -745,6 +963,7 @@ export const store = {
         contentType: patch.contentType,
         title: patch.title,
         status: patch.status,
+        approvalNote: patch.approvalNote,
         scheduledAt:
           patch.scheduledAt !== undefined
             ? patch.scheduledAt
@@ -785,6 +1004,7 @@ export const store = {
       if (idx === -1) return false;
       const pcIds = db.postChannels.filter((pc) => pc.postId === postId).map((pc) => pc.id);
       db.publishLogs = db.publishLogs.filter((l) => !pcIds.includes(l.postChannelId));
+      db.postMetrics = db.postMetrics.filter((m) => !pcIds.includes(m.postChannelId));
       db.postChannels = db.postChannels.filter((pc) => pc.postId !== postId);
       db.posts.splice(idx, 1);
       saveMockDb(db);
@@ -828,6 +1048,7 @@ export const store = {
       contentType: p.contentType as PostRecord["contentType"],
       title: p.title,
       status: p.status,
+      approvalNote: p.approvalNote,
       scheduledAt: p.scheduledAt ? p.scheduledAt.toISOString() : null,
       publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,
       createdBy: p.createdBy,
@@ -998,7 +1219,12 @@ export const store = {
   async updateApiKey(
     workspaceId: string,
     id: string,
-    patch: Partial<Pick<ApiKeyRecord, "name" | "keyPrefix" | "keyHash" | "scopes" | "isActive" | "lastUsedAt" | "expiresAt">>
+    patch: Partial<
+      Pick<
+        ApiKeyRecord,
+        "name" | "keyPrefix" | "keyHash" | "scopes" | "isActive" | "lastUsedAt" | "expiresAt"
+      >
+    >
   ): Promise<ApiKeyRecord | null> {
     if (isMockMode()) {
       const db = ensureMockDb();
@@ -1086,7 +1312,9 @@ export const store = {
   },
 
   // ---------------- WEBHOOKS & DELIVERIES ----------------
-  async listWebhooks(workspaceId: string): Promise<Array<WebhookRecord & { deliveries: WebhookDeliveryRecord[] }>> {
+  async listWebhooks(
+    workspaceId: string
+  ): Promise<Array<WebhookRecord & { deliveries: WebhookDeliveryRecord[] }>> {
     if (isMockMode()) {
       const db = ensureMockDb();
       return db.webhooks
@@ -1096,20 +1324,21 @@ export const store = {
           deliveries: db.webhookDeliveries
             .filter((d) => d.webhookId === w.id)
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-            .slice(0, 25),
+            .slice(0, 30),
         }))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
     const rows = await prisma.webhook.findMany({
       where: { workspaceId },
       include: {
-        deliveries: { orderBy: { createdAt: "desc" }, take: 25 },
+        deliveries: { orderBy: { createdAt: "desc" }, take: 30 },
       },
       orderBy: { createdAt: "desc" },
     });
     return rows.map((w) => ({
       ...w,
       events: (w.events ?? []) as WebhookRecord["events"],
+      customHeaders: (w.customHeaders ?? {}) as Record<string, string>,
       createdAt: w.createdAt.toISOString(),
       deliveries: w.deliveries.map((d) => ({
         ...d,
@@ -1129,6 +1358,7 @@ export const store = {
     return {
       ...w,
       events: (w.events ?? []) as WebhookRecord["events"],
+      customHeaders: (w.customHeaders ?? {}) as Record<string, string>,
       createdAt: w.createdAt.toISOString(),
     };
   },
@@ -1146,7 +1376,9 @@ export const store = {
       data: {
         workspaceId: input.workspaceId,
         url: input.url,
+        description: input.description,
         events: input.events as unknown as string[],
+        customHeaders: input.customHeaders as object,
         secret: input.secret,
         isActive: input.isActive,
       },
@@ -1154,6 +1386,7 @@ export const store = {
     return {
       ...created,
       events: (created.events ?? []) as WebhookRecord["events"],
+      customHeaders: (created.customHeaders ?? {}) as Record<string, string>,
       createdAt: created.createdAt.toISOString(),
     };
   },
@@ -1161,7 +1394,9 @@ export const store = {
   async updateWebhook(
     workspaceId: string,
     webhookId: string,
-    patch: Partial<Pick<WebhookRecord, "url" | "events" | "isActive" | "secret">>
+    patch: Partial<
+      Pick<WebhookRecord, "url" | "description" | "events" | "customHeaders" | "isActive" | "secret">
+    >
   ): Promise<WebhookRecord | null> {
     if (isMockMode()) {
       const db = ensureMockDb();
@@ -1178,13 +1413,18 @@ export const store = {
     const updated = await prisma.webhook.update({
       where: { id: webhookId },
       data: {
-        ...patch,
+        url: patch.url,
+        description: patch.description,
+        isActive: patch.isActive,
+        secret: patch.secret,
         events: patch.events ? (patch.events as unknown as string[]) : undefined,
+        customHeaders: patch.customHeaders ? (patch.customHeaders as object) : undefined,
       },
     });
     return {
       ...updated,
       events: (updated.events ?? []) as WebhookRecord["events"],
+      customHeaders: (updated.customHeaders ?? {}) as Record<string, string>,
       createdAt: updated.createdAt.toISOString(),
     };
   },
@@ -1228,6 +1468,7 @@ export const store = {
         payload: input.payload as object,
         statusCode: input.statusCode,
         response: input.response,
+        durationMs: input.durationMs,
         retryCount: input.retryCount,
       },
     });
@@ -1238,7 +1479,190 @@ export const store = {
     };
   },
 
-  // ---------------- COMMENTS & MEDIA ASSETS ----------------
+  async getWebhookDelivery(
+    workspaceId: string,
+    webhookId: string,
+    deliveryId: string
+  ): Promise<WebhookDeliveryRecord | null> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const wh = db.webhooks.find((w) => w.id === webhookId && w.workspaceId === workspaceId);
+      if (!wh) return null;
+      return (
+        db.webhookDeliveries.find((d) => d.id === deliveryId && d.webhookId === webhookId) ?? null
+      );
+    }
+    const d = await prisma.webhookDelivery.findFirst({
+      where: { id: deliveryId, webhookId, webhook: { workspaceId } },
+    });
+    if (!d) return null;
+    return {
+      ...d,
+      payload: (d.payload ?? {}) as Record<string, unknown>,
+      createdAt: d.createdAt.toISOString(),
+    };
+  },
+
+  async clearWebhookDeliveries(workspaceId: string, webhookId: string): Promise<boolean> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const wh = db.webhooks.find((w) => w.id === webhookId && w.workspaceId === workspaceId);
+      if (!wh) return false;
+      db.webhookDeliveries = db.webhookDeliveries.filter((d) => d.webhookId !== webhookId);
+      saveMockDb(db);
+      return true;
+    }
+    const existing = await this.getWebhook(workspaceId, webhookId);
+    if (!existing) return false;
+    await prisma.webhookDelivery.deleteMany({ where: { webhookId } });
+    return true;
+  },
+
+  // ---------------- INBOUND WEBHOOKS ----------------
+  async listInboundWebhooks(workspaceId: string): Promise<InboundWebhookRecord[]> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      return db.inboundWebhooks
+        .filter((w) => w.workspaceId === workspaceId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    const rows = await prisma.inboundWebhook.findMany({
+      where: { workspaceId },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((r) => ({
+      ...r,
+      defaultChannelIds: (r.defaultChannelIds ?? []) as string[],
+      defaultMode: r.defaultMode as InboundWebhookRecord["defaultMode"],
+      lastTriggeredAt: r.lastTriggeredAt ? r.lastTriggeredAt.toISOString() : null,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  },
+
+  async findInboundWebhookByToken(token: string): Promise<InboundWebhookRecord | null> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      return db.inboundWebhooks.find((w) => w.token === token) ?? null;
+    }
+    const r = await prisma.inboundWebhook.findUnique({ where: { token } });
+    if (!r) return null;
+    return {
+      ...r,
+      defaultChannelIds: (r.defaultChannelIds ?? []) as string[],
+      defaultMode: r.defaultMode as InboundWebhookRecord["defaultMode"],
+      lastTriggeredAt: r.lastTriggeredAt ? r.lastTriggeredAt.toISOString() : null,
+      createdAt: r.createdAt.toISOString(),
+    };
+  },
+
+  async createInboundWebhook(
+    input: Omit<InboundWebhookRecord, "id" | "triggerCount" | "lastTriggeredAt" | "createdAt">
+  ): Promise<InboundWebhookRecord> {
+    const now = new Date().toISOString();
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const record: InboundWebhookRecord = {
+        ...input,
+        id: generateId("whin"),
+        triggerCount: 0,
+        lastTriggeredAt: null,
+        createdAt: now,
+      };
+      db.inboundWebhooks.unshift(record);
+      saveMockDb(db);
+      return record;
+    }
+    const created = await prisma.inboundWebhook.create({
+      data: {
+        workspaceId: input.workspaceId,
+        name: input.name,
+        token: input.token,
+        defaultChannelIds: input.defaultChannelIds as unknown as string[],
+        defaultMode: input.defaultMode,
+        isActive: input.isActive,
+      },
+    });
+    return {
+      ...created,
+      defaultChannelIds: (created.defaultChannelIds ?? []) as string[],
+      defaultMode: created.defaultMode as InboundWebhookRecord["defaultMode"],
+      lastTriggeredAt: null,
+      createdAt: created.createdAt.toISOString(),
+    };
+  },
+
+  async updateInboundWebhook(
+    workspaceId: string,
+    id: string,
+    patch: Partial<Pick<InboundWebhookRecord, "name" | "defaultChannelIds" | "defaultMode" | "isActive">>
+  ): Promise<InboundWebhookRecord | null> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.inboundWebhooks.findIndex(
+        (w) => w.id === id && w.workspaceId === workspaceId
+      );
+      if (idx === -1) return null;
+      db.inboundWebhooks[idx] = { ...db.inboundWebhooks[idx], ...patch };
+      saveMockDb(db);
+      return db.inboundWebhooks[idx];
+    }
+    const existing = await prisma.inboundWebhook.findFirst({ where: { id, workspaceId } });
+    if (!existing) return null;
+    const updated = await prisma.inboundWebhook.update({
+      where: { id },
+      data: {
+        name: patch.name,
+        defaultChannelIds: patch.defaultChannelIds
+          ? (patch.defaultChannelIds as unknown as string[])
+          : undefined,
+        defaultMode: patch.defaultMode,
+        isActive: patch.isActive,
+      },
+    });
+    return {
+      ...updated,
+      defaultChannelIds: (updated.defaultChannelIds ?? []) as string[],
+      defaultMode: updated.defaultMode as InboundWebhookRecord["defaultMode"],
+      lastTriggeredAt: updated.lastTriggeredAt ? updated.lastTriggeredAt.toISOString() : null,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  },
+
+  async deleteInboundWebhook(workspaceId: string, id: string): Promise<boolean> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.inboundWebhooks.findIndex(
+        (w) => w.id === id && w.workspaceId === workspaceId
+      );
+      if (idx === -1) return false;
+      db.inboundWebhooks.splice(idx, 1);
+      saveMockDb(db);
+      return true;
+    }
+    const existing = await prisma.inboundWebhook.findFirst({ where: { id, workspaceId } });
+    if (!existing) return false;
+    await prisma.inboundWebhook.delete({ where: { id } });
+    return true;
+  },
+
+  async recordInboundTrigger(id: string): Promise<void> {
+    const now = new Date().toISOString();
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.inboundWebhooks.findIndex((w) => w.id === id);
+      if (idx === -1) return;
+      db.inboundWebhooks[idx].triggerCount += 1;
+      db.inboundWebhooks[idx].lastTriggeredAt = now;
+      saveMockDb(db);
+      return;
+    }
+    await prisma.inboundWebhook.update({
+      where: { id },
+      data: { triggerCount: { increment: 1 }, lastTriggeredAt: new Date(now) },
+    });
+  },
+
+  // ---------------- INBOX (COMMENTS & MESSAGES) ----------------
   async listComments(workspaceId: string, channelId?: string): Promise<CommentRecord[]> {
     if (isMockMode()) {
       const db = ensureMockDb();
@@ -1262,10 +1686,199 @@ export const store = {
       saveMockDb(db);
       return record;
     }
-    const created = await prisma.comment.create({ data: input });
+    const created = await prisma.comment.create({
+      data: {
+        workspaceId: input.workspaceId,
+        channelId: input.channelId,
+        platformPostId: input.platformPostId,
+        platformCommentId: input.platformCommentId,
+        parentId: input.parentId ?? null,
+        author: input.author,
+        text: input.text,
+      },
+    });
     return { ...created, createdAt: created.createdAt.toISOString() };
   },
 
+  async listMessages(workspaceId: string, channelId?: string): Promise<MessageRecord[]> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      return db.messages
+        .filter((m) => m.workspaceId === workspaceId && (!channelId || m.channelId === channelId))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    const rows = await prisma.message.findMany({
+      where: { workspaceId, channelId },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((r) => ({
+      ...r,
+      direction: r.direction as MessageRecord["direction"],
+      createdAt: r.createdAt.toISOString(),
+    }));
+  },
+
+  async createMessage(input: Omit<MessageRecord, "id" | "createdAt">): Promise<MessageRecord> {
+    const now = new Date().toISOString();
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const record: MessageRecord = { ...input, id: generateId("msg"), createdAt: now };
+      db.messages.unshift(record);
+      saveMockDb(db);
+      return record;
+    }
+    const created = await prisma.message.create({ data: input });
+    return {
+      ...created,
+      direction: created.direction as MessageRecord["direction"],
+      createdAt: created.createdAt.toISOString(),
+    };
+  },
+
+  async markMessageRead(workspaceId: string, messageId: string): Promise<void> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.messages.findIndex(
+        (m) => m.id === messageId && m.workspaceId === workspaceId
+      );
+      if (idx !== -1) {
+        db.messages[idx].isRead = true;
+        saveMockDb(db);
+      }
+      return;
+    }
+    await prisma.message.updateMany({
+      where: { id: messageId, workspaceId },
+      data: { isRead: true },
+    });
+  },
+
+  // ---------------- ANALYTICS METRICS ----------------
+  async listChannelMetrics(workspaceId: string, channelId?: string): Promise<ChannelMetricRecord[]> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const allowedIds = new Set(
+        db.channels
+          .filter((c) => c.workspaceId === workspaceId && (!channelId || c.id === channelId))
+          .map((c) => c.id)
+      );
+      return db.channelMetrics
+        .filter((m) => allowedIds.has(m.channelId))
+        .sort((a, b) => a.collectedAt.localeCompare(b.collectedAt));
+    }
+    const rows = await prisma.channelMetric.findMany({
+      where: { channel: { workspaceId, id: channelId } },
+      orderBy: { collectedAt: "asc" },
+    });
+    return rows.map((r) => ({ ...r, collectedAt: r.collectedAt.toISOString() }));
+  },
+
+  async listPostMetrics(workspaceId: string): Promise<PostMetricRecord[]> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const postIds = new Set(
+        db.posts.filter((p) => p.workspaceId === workspaceId).map((p) => p.id)
+      );
+      const pcIds = new Set(
+        db.postChannels.filter((pc) => postIds.has(pc.postId)).map((pc) => pc.id)
+      );
+      return db.postMetrics.filter((m) => pcIds.has(m.postChannelId));
+    }
+    const rows = await prisma.postMetric.findMany({
+      where: { postChannel: { post: { workspaceId } } },
+      orderBy: { collectedAt: "desc" },
+    });
+    return rows.map((r) => ({ ...r, collectedAt: r.collectedAt.toISOString() }));
+  },
+
+  async syncWorkspaceMetrics(workspaceId: string): Promise<{ syncedChannels: number; syncedPosts: number }> {
+    const now = new Date().toISOString();
+    const todayPrefix = now.slice(0, 10);
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const channels = db.channels.filter((c) => c.workspaceId === workspaceId);
+      let syncedChannels = 0;
+      for (const ch of channels) {
+        const existingToday = db.channelMetrics.find(
+          (m) => m.channelId === ch.id && m.collectedAt.slice(0, 10) === todayPrefix
+        );
+        const reach = Math.round(2500 + Math.random() * 9000);
+        const impressions = Math.round(reach * 1.45);
+        const followers = (ch.metadata.followersCount || 5000) + Math.round(Math.random() * 60);
+        if (existingToday) {
+          existingToday.reach = reach;
+          existingToday.impressions = impressions;
+          existingToday.followers = followers;
+          existingToday.engagement = Math.round(reach * 0.058);
+          existingToday.clicks = Math.round(reach * 0.024);
+          existingToday.views = Math.round(impressions * 0.65);
+          existingToday.collectedAt = now;
+        } else {
+          db.channelMetrics.push({
+            id: generateId("cm"),
+            channelId: ch.id,
+            followers,
+            reach,
+            impressions,
+            engagement: Math.round(reach * 0.058),
+            clicks: Math.round(reach * 0.024),
+            views: Math.round(impressions * 0.65),
+            collectedAt: now,
+          });
+        }
+        syncedChannels++;
+      }
+
+      const publishedPostIds = new Set(
+        db.posts
+          .filter((p) => p.workspaceId === workspaceId && p.status === "published")
+          .map((p) => p.id)
+      );
+      const pcs = db.postChannels.filter((pc) => publishedPostIds.has(pc.postId));
+      let syncedPosts = 0;
+      for (const pc of pcs) {
+        const existing = db.postMetrics.find((m) => m.postChannelId === pc.id);
+        if (!existing) {
+          const reach = Math.round(1800 + Math.random() * 8000);
+          db.postMetrics.push({
+            id: generateId("pm"),
+            postChannelId: pc.id,
+            reach,
+            impressions: Math.round(reach * 1.38),
+            likes: Math.round(reach * 0.05),
+            comments: Math.round(reach * 0.005),
+            shares: Math.round(reach * 0.01),
+            views: Math.round(reach * 0.8),
+            clicks: Math.round(reach * 0.03),
+            collectedAt: now,
+          });
+          syncedPosts++;
+        }
+      }
+      saveMockDb(db);
+      return { syncedChannels, syncedPosts };
+    }
+
+    const channels = await prisma.channel.findMany({ where: { workspaceId } });
+    for (const ch of channels) {
+      const reach = Math.round(2500 + Math.random() * 9000);
+      const impressions = Math.round(reach * 1.45);
+      await prisma.channelMetric.create({
+        data: {
+          channelId: ch.id,
+          followers: 5000,
+          reach,
+          impressions,
+          engagement: Math.round(reach * 0.058),
+          clicks: Math.round(reach * 0.024),
+          views: Math.round(impressions * 0.65),
+        },
+      });
+    }
+    return { syncedChannels: channels.length, syncedPosts: 0 };
+  },
+
+  // ---------------- MEDIA ASSETS ----------------
   async addMediaAsset(input: Omit<MediaAssetRecord, "id" | "createdAt">): Promise<MediaAssetRecord> {
     const now = new Date().toISOString();
     if (isMockMode()) {
@@ -1291,5 +1904,53 @@ export const store = {
       orderBy: { createdAt: "desc" },
     });
     return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
+  },
+
+  async getMediaAsset(workspaceId: string, assetId: string): Promise<MediaAssetRecord | null> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      return db.mediaAssets.find((m) => m.id === assetId && m.workspaceId === workspaceId) ?? null;
+    }
+    const r = await prisma.mediaAsset.findFirst({ where: { id: assetId, workspaceId } });
+    if (!r) return null;
+    return { ...r, createdAt: r.createdAt.toISOString() };
+  },
+
+  async updateMediaAsset(
+    workspaceId: string,
+    assetId: string,
+    patch: Partial<Pick<MediaAssetRecord, "folder" | "filename">>
+  ): Promise<MediaAssetRecord | null> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.mediaAssets.findIndex(
+        (m) => m.id === assetId && m.workspaceId === workspaceId
+      );
+      if (idx === -1) return null;
+      db.mediaAssets[idx] = { ...db.mediaAssets[idx], ...patch };
+      saveMockDb(db);
+      return db.mediaAssets[idx];
+    }
+    const existing = await this.getMediaAsset(workspaceId, assetId);
+    if (!existing) return null;
+    const updated = await prisma.mediaAsset.update({ where: { id: assetId }, data: patch });
+    return { ...updated, createdAt: updated.createdAt.toISOString() };
+  },
+
+  async deleteMediaAsset(workspaceId: string, assetId: string): Promise<boolean> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.mediaAssets.findIndex(
+        (m) => m.id === assetId && m.workspaceId === workspaceId
+      );
+      if (idx === -1) return false;
+      db.mediaAssets.splice(idx, 1);
+      saveMockDb(db);
+      return true;
+    }
+    const existing = await this.getMediaAsset(workspaceId, assetId);
+    if (!existing) return false;
+    await prisma.mediaAsset.delete({ where: { id: assetId } });
+    return true;
   },
 };

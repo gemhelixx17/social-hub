@@ -15,14 +15,23 @@ import {
   Plus,
   Check,
   Save,
+  FolderOpen,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input, Select, Textarea } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
 import { PlatformGlyph, PlatformIcon, PLATFORM_META } from "@/components/platforms/PlatformBadge";
 import { PlatformPreview } from "@/components/composer/PlatformPreview";
 import { useToast } from "@/components/ui/toast";
-import type { ChannelRecord, ContentType, MediaItem, Platform } from "@/lib/db/types";
+import type {
+  ChannelRecord,
+  ContentType,
+  MediaAssetRecord,
+  MediaItem,
+  Platform,
+} from "@/lib/db/types";
 import { PLATFORM_LIMITS, validateForPlatform } from "@/lib/platforms/constraints";
 
 function getVideoDuration(file: File): Promise<number | undefined> {
@@ -71,7 +80,26 @@ export default function CreatePostPage() {
   const [draftStatus, setDraftStatus] = useState<string>("");
   const [previewPlatform, setPreviewPlatform] = useState<Platform>("instagram");
 
+  const [showAiModal, setShowAiModal] = useState(false);
+  const [aiTopic, setAiTopic] = useState("");
+  const [aiTone, setAiTone] = useState<"professional" | "casual" | "witty" | "concise">("professional");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiVariants, setAiVariants] = useState<
+    Array<{ label: string; caption: string; firstComment: string }>
+  >([]);
+
+  const [showLibraryModal, setShowLibraryModal] = useState(false);
+  const [libraryAssets, setLibraryAssets] = useState<MediaAssetRecord[]>([]);
+
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const mediaUrlParam = params.get("mediaUrl");
+    if (mediaUrlParam) {
+      const mediaTypeParam = params.get("mediaType") === "video" ? "video" : "image";
+      const mediaNameParam = params.get("mediaName") || "library-asset";
+      setMediaUrls([{ url: mediaUrlParam, type: mediaTypeParam, filename: mediaNameParam }]);
+    }
+
     Promise.all([
       fetch("/api/channels").then((r) => r.json()),
       fetch("/api/auth/me").then((r) => r.json()),
@@ -212,7 +240,44 @@ export default function CreatePostPage() {
   );
   const includesYouTube = selectedChannels.some((c) => c.platform === "youtube");
 
-  const submitPost = async (mode: "publish_now" | "schedule" | "queue") => {
+  const openLibraryPicker = async () => {
+    setShowLibraryModal(true);
+    const res = await fetch("/api/media");
+    if (res.ok) {
+      const data = await res.json();
+      setLibraryAssets(data.assets || []);
+    }
+  };
+
+  const handleGenerateAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aiTopic.trim()) return;
+    setAiLoading(true);
+    try {
+      const res = await fetch("/api/ai/caption", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: aiTopic.trim(),
+          tone: aiTone,
+          includeHashtags: true,
+          platforms: selectedChannels.map((c) => c.platform),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ title: "AI generation failed", description: data.error, variant: "error" });
+        return;
+      }
+      setAiVariants(data.variants || []);
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const submitPost = async (
+    mode: "publish_now" | "schedule" | "queue" | "pending_approval" | "draft"
+  ) => {
     if (selectedIds.length === 0) {
       toast({ title: "Select at least 1 channel", variant: "error" });
       return;
@@ -256,6 +321,10 @@ export default function CreatePostPage() {
             ? "Publishing started in background"
             : mode === "queue"
             ? "Added to next queue slot"
+            : mode === "pending_approval"
+            ? "Submitted for admin approval"
+            : mode === "draft"
+            ? "Saved as draft"
             : "Post scheduled",
         variant: "success",
       });
@@ -357,11 +426,10 @@ export default function CreatePostPage() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled
-                    title="AI Assistant is a Phase 2 feature"
+                    onClick={() => setShowAiModal(true)}
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Generate Caption with AI (Soon)
+                    <Sparkles className="h-3.5 w-3.5 text-primary" />
+                    AI Writer
                   </Button>
                 </div>
               </div>
@@ -469,7 +537,13 @@ export default function CreatePostPage() {
 
             {/* 3. Media Upload */}
             <div className="rounded-xl border bg-card p-5 space-y-4">
-              <h2 className="text-sm font-semibold">3. Media Upload</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">3. Media Upload</h2>
+                <Button type="button" size="sm" variant="outline" onClick={() => void openLibraryPicker()}>
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  From Library
+                </Button>
+              </div>
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -572,42 +646,70 @@ export default function CreatePostPage() {
 
             {/* 4. Schedule & Actions */}
             <div className="rounded-xl border bg-card p-5 space-y-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="flex-1 space-y-1">
-                  <label className="text-xs font-medium">
-                    Schedule Date &amp; Time ({timezone})
-                  </label>
-                  <Input
-                    type="datetime-local"
-                    value={scheduleInput}
-                    onChange={(e) => setScheduleInput(e.target.value)}
-                  />
-                </div>
-                <div className="flex flex-wrap gap-2">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">
+                  Schedule Date &amp; Time ({timezone})
+                </label>
+                <Input
+                  type="datetime-local"
+                  value={scheduleInput}
+                  onChange={(e) => setScheduleInput(e.target.value)}
+                  className="max-w-xs"
+                />
+              </div>
+
+              <div className="flex flex-col justify-between gap-3 border-t pt-4 sm:flex-row sm:items-center">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={submitting}
+                    onClick={() => submitPost("draft")}
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Save Draft
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={submitting || hasErrors}
+                    onClick={() => submitPost("pending_approval")}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Submit for Approval
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
                     variant="outline"
                     disabled={submitting || hasErrors}
                     onClick={() => submitPost("queue")}
                   >
-                    <ListPlus className="h-4 w-4" />
+                    <ListPlus className="h-3.5 w-3.5" />
                     Add to Queue
                   </Button>
                   <Button
                     type="button"
+                    size="sm"
                     variant="outline"
                     disabled={submitting || hasErrors}
                     onClick={() => submitPost("schedule")}
                   >
-                    <CalendarClock className="h-4 w-4" />
+                    <CalendarClock className="h-3.5 w-3.5" />
                     Schedule
                   </Button>
                   <Button
                     type="button"
+                    size="sm"
                     disabled={submitting || hasErrors}
                     onClick={() => submitPost("publish_now")}
                   >
-                    <Send className="h-4 w-4" />
+                    <Send className="h-3.5 w-3.5" />
                     Publish Now
                   </Button>
                 </div>
@@ -659,6 +761,131 @@ export default function CreatePostPage() {
           </div>
         </div>
       )}
+
+      {/* AI Caption Writer Modal */}
+      <Modal
+        open={showAiModal}
+        onClose={() => setShowAiModal(false)}
+        title="AI Caption Assistant"
+        description="Generate tailored captions respecting your selected platforms' character limits."
+      >
+        <form onSubmit={handleGenerateAi} className="space-y-4">
+          <div className="space-y-1">
+            <label className="text-xs font-medium">What is this post about?</label>
+            <Textarea
+              rows={2}
+              value={aiTopic}
+              onChange={(e) => setAiTopic(e.target.value)}
+              placeholder="e.g. Launching our automated social media scheduling workflow"
+              required
+            />
+          </div>
+          <div className="flex items-end gap-3">
+            <div className="flex-1 space-y-1">
+              <label className="text-xs font-medium">Tone</label>
+              <Select
+                value={aiTone}
+                onChange={(e) =>
+                  setAiTone(
+                    e.target.value as "professional" | "casual" | "witty" | "concise"
+                  )
+                }
+              >
+                <option value="professional">Professional</option>
+                <option value="casual">Casual &amp; Warm</option>
+                <option value="witty">Witty</option>
+                <option value="concise">Short &amp; Concise</option>
+              </Select>
+            </div>
+            <Button type="submit" disabled={aiLoading}>
+              <Sparkles className="h-3.5 w-3.5" />
+              {aiLoading ? "Generating..." : "Generate Ideas"}
+            </Button>
+          </div>
+        </form>
+
+        {aiVariants.length > 0 && (
+          <div className="mt-5 space-y-3 border-t pt-4">
+            {aiVariants.map((v, idx) => (
+              <div key={idx} className="rounded-xl border bg-background p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <Badge variant="secondary">{v.label}</Badge>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setCaption(v.caption);
+                      if (v.firstComment && supportsFirstComment) {
+                        setFirstComment(v.firstComment);
+                      }
+                      setShowAiModal(false);
+                      toast({ title: "Caption applied", variant: "success" });
+                    }}
+                  >
+                    Apply Caption
+                  </Button>
+                </div>
+                <p className="whitespace-pre-wrap text-xs text-foreground">{v.caption}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      {/* Media Library Picker Modal */}
+      <Modal
+        open={showLibraryModal}
+        onClose={() => setShowLibraryModal(false)}
+        title="Pick from Media Library"
+        description="Click any saved asset to attach it to this post."
+        className="max-w-2xl"
+      >
+        {libraryAssets.length === 0 ? (
+          <p className="py-6 text-center text-xs text-muted-foreground">
+            No saved media assets yet. Upload files in Media Library or drag them directly.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {libraryAssets.map((asset) => {
+              const isVideo = asset.mimeType.startsWith("video/");
+              return (
+                <button
+                  key={asset.id}
+                  type="button"
+                  onClick={() => {
+                    setMediaUrls((prev) => [
+                      ...prev,
+                      {
+                        url: asset.url,
+                        type: isVideo ? "video" : "image",
+                        mimeType: asset.mimeType,
+                        filename: asset.filename,
+                        sizeBytes: asset.sizeBytes,
+                      },
+                    ]);
+                    setShowLibraryModal(false);
+                    toast({ title: `Attached ${asset.filename}`, variant: "success" });
+                  }}
+                  className="overflow-hidden rounded-xl border bg-background text-left transition-colors hover:border-primary"
+                >
+                  {isVideo ? (
+                    <video src={asset.url} className="h-24 w-full object-cover" muted />
+                  ) : (
+                    <img
+                      src={asset.url}
+                      alt={asset.filename}
+                      className="h-24 w-full object-cover"
+                    />
+                  )}
+                  <div className="truncate px-2.5 py-1.5 text-[11px] font-medium">
+                    {asset.filename}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

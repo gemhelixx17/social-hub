@@ -16,6 +16,7 @@ import {
   Inbox,
   BarChart3,
   FolderOpen,
+  Users,
   LogOut,
   Menu,
   X,
@@ -49,13 +50,14 @@ const PRIMARY_NAV = [
   { href: "/channels", label: "Channels", icon: Radio },
 ];
 
-const UPCOMING_NAV = [
+const ENGAGE_NAV = [
   { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/media", label: "Media Library", icon: FolderOpen },
 ];
 
 const DEVELOPER_NAV = [
+  { href: "/settings/team", label: "Team & Approvals", icon: Users },
   { href: "/settings/api-keys", label: "API Keys", icon: KeyRound },
   { href: "/settings/webhooks", label: "Webhooks", icon: Webhook },
   { href: "/api/docs", label: "API Docs", icon: BookOpen },
@@ -134,10 +136,10 @@ export function AppShell({ children, user, workspace, mockMode = true }: AppShel
 
         <div>
           <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Expansion (Phase 2)
+            Engage &amp; Insights
           </p>
           <nav className="space-y-1">
-            {UPCOMING_NAV.map((item) => {
+            {ENGAGE_NAV.map((item) => {
               const Icon = item.icon;
               const active = isActive(item.href);
               return (
@@ -146,19 +148,14 @@ export function AppShell({ children, user, workspace, mockMode = true }: AppShel
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
                   className={cn(
-                    "flex items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
+                    "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
                     active
-                      ? "bg-secondary text-foreground"
-                      : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-foreground/80 hover:bg-secondary hover:text-foreground"
                   )}
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {item.label}
-                  </span>
-                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                    Soon
-                  </Badge>
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
                 </Link>
               );
             })}

@@ -44,6 +44,7 @@ export default async function DashboardPage() {
   );
 
   const failedPosts = posts.filter((p) => p.status === "failed");
+  const pendingApprovalPosts = posts.filter((p) => p.status === "pending_approval");
 
   const upcomingPosts = posts
     .filter((p) => p.status === "scheduled" || p.status === "queued")
@@ -246,6 +247,23 @@ export default async function DashboardPage() {
               </div>
             )}
           </div>
+
+          {pendingApprovalPosts.length > 0 && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-5">
+              <div className="flex items-center justify-between text-sm font-semibold text-amber-800 dark:text-amber-200">
+                <span>{pendingApprovalPosts.length} awaiting approval</span>
+                <Badge variant="warning">Review</Badge>
+              </div>
+              <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                {pendingApprovalPosts[0].caption}
+              </p>
+              <Link href="/settings/team" className="mt-3 inline-block">
+                <Button size="sm" variant="outline">
+                  Review Approvals
+                </Button>
+              </Link>
+            </div>
+          )}
 
           {failedPosts.length > 0 && (
             <div className="rounded-xl border border-red-500/30 bg-red-500/5 p-5">

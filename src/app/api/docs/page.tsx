@@ -195,14 +195,16 @@ X-API-Key: sk_live_...`}
         {/* n8n / Zapier Integration & Webhook Verification */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="rounded-xl border bg-card p-5 space-y-3">
-            <h2 className="text-base font-bold">n8n / Zapier HTTP Request Recipe</h2>
+            <h2 className="text-base font-bold">n8n / Zapier HTTP Request &amp; Inbound Triggers</h2>
             <ol className="list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
-              <li>Create an API key in Settings → API Keys with <code className="font-mono">posts:create</code>.</li>
-              <li>Add an <strong>HTTP Request</strong> node (n8n) or <strong>Webhooks by Zapier</strong> (Custom Request).</li>
-              <li>Method: <code className="font-mono">POST</code>, URL: <code className="font-mono">https://YOUR_DOMAIN/api/v1/posts</code>.</li>
-              <li>Header: <code className="font-mono">Authorization: Bearer sk_live_...</code></li>
-              <li>Body JSON: pass <code className="font-mono">channels</code>, <code className="font-mono">caption</code>, <code className="font-mono">media_urls</code>, and <code className="font-mono">publish_now: true</code>.</li>
+              <li>Option A: Create an API key in Settings → API Keys and call <code className="font-mono">POST /api/v1/posts</code> with <code className="font-mono">Authorization: Bearer sk_live_...</code>.</li>
+              <li>Option B: Create an Inbound Trigger in Settings → Webhooks and POST JSON directly to <code className="font-mono">/api/webhooks/inbound/:token</code> without auth headers.</li>
             </ol>
+            <pre className="overflow-x-auto rounded-lg bg-zinc-950 p-3 font-mono text-[11px] text-zinc-100">
+{`curl -X POST "http://localhost:3000/api/webhooks/inbound/wh_in_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{"caption": "Triggered via webhook!", "mode": "queue"}'`}
+            </pre>
           </div>
 
           <div className="rounded-xl border bg-card p-5 space-y-3">

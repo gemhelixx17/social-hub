@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { encryptSecret, generateWebhookSecret } from "@/lib/security/crypto";
-import type { MockDatabase, WeeklyScheduleSlot } from "./types";
+import type { ChannelMetricRecord, MockDatabase, WeeklyScheduleSlot } from "./types";
 
 export const DEFAULT_SCHEDULE_SLOTS: WeeklyScheduleSlot = {
   days: [1, 2, 3, 4, 5],
@@ -17,9 +18,12 @@ export function buildDefaultSeedDatabase(): MockDatabase {
   inTwoDays.setHours(13, 0, 0, 0);
   const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
   const twoDaysAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString();
+  const threeDaysAgo = new Date(now.getTime() - 72 * 60 * 60 * 1000).toISOString();
   const nextMonth = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
   const demoUserId = "usr_demo_001";
+  const editorUserId = "usr_demo_editor_002";
+  const adminUserId = "usr_demo_admin_003";
   const demoWorkspaceId = "ws_demo_001";
   const passwordHash = bcrypt.hashSync("Demo1234!", 10);
 
@@ -29,6 +33,36 @@ export function buildDefaultSeedDatabase(): MockDatabase {
   const ytChannelId = "ch_yt_demo_001";
   const ttChannelId = "ch_tt_demo_001";
 
+  const channelList = [
+    { id: fbChannelId, baseFollowers: 12480, baseReach: 3400, baseImpr: 5200 },
+    { id: igChannelId, baseFollowers: 28900, baseReach: 8900, baseImpr: 13400 },
+    { id: threadsChannelId, baseFollowers: 6420, baseReach: 2100, baseImpr: 3150 },
+    { id: ytChannelId, baseFollowers: 19300, baseReach: 6800, baseImpr: 11200 },
+    { id: ttChannelId, baseFollowers: 41200, baseReach: 15200, baseImpr: 22900 },
+  ];
+
+  const channelMetrics: ChannelMetricRecord[] = [];
+  for (let dayOffset = 13; dayOffset >= 0; dayOffset--) {
+    const dt = new Date(now.getTime() - dayOffset * 24 * 60 * 60 * 1000);
+    dt.setHours(12, 0, 0, 0);
+    const iso = dt.toISOString();
+    channelList.forEach((c, idx) => {
+      const wave = ((14 - dayOffset + idx) % 5) * 0.08 + 0.88;
+      const growth = (14 - dayOffset) * (18 + idx * 7);
+      channelMetrics.push({
+        id: `cm_seed_${c.id}_${dayOffset}`,
+        channelId: c.id,
+        followers: c.baseFollowers - 300 + growth,
+        reach: Math.round(c.baseReach * wave),
+        impressions: Math.round(c.baseImpr * wave),
+        engagement: Math.round(c.baseReach * wave * (0.048 + idx * 0.005)),
+        clicks: Math.round(c.baseReach * wave * 0.021),
+        views: Math.round(c.baseImpr * wave * 0.64),
+        collectedAt: iso,
+      });
+    });
+  }
+
   return {
     users: [
       {
@@ -36,6 +70,24 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         email: "demo@vibesocial.dev",
         passwordHash,
         name: "Alex Rivera",
+        timezone: "UTC",
+        createdAt: threeDaysAgo,
+        updatedAt: isoNow,
+      },
+      {
+        id: editorUserId,
+        email: "maya@vibesocial.dev",
+        passwordHash,
+        name: "Maya Lin",
+        timezone: "UTC",
+        createdAt: twoDaysAgo,
+        updatedAt: isoNow,
+      },
+      {
+        id: adminUserId,
+        email: "jordan@vibesocial.dev",
+        passwordHash,
+        name: "Jordan Vance",
         timezone: "UTC",
         createdAt: twoDaysAgo,
         updatedAt: isoNow,
@@ -46,7 +98,7 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         id: demoWorkspaceId,
         ownerId: demoUserId,
         name: "Creator Studio",
-        createdAt: twoDaysAgo,
+        createdAt: threeDaysAgo,
         updatedAt: isoNow,
       },
     ],
@@ -56,6 +108,20 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         workspaceId: demoWorkspaceId,
         userId: demoUserId,
         role: "owner",
+        createdAt: threeDaysAgo,
+      },
+      {
+        id: "wm_demo_002",
+        workspaceId: demoWorkspaceId,
+        userId: adminUserId,
+        role: "admin",
+        createdAt: twoDaysAgo,
+      },
+      {
+        id: "wm_demo_003",
+        workspaceId: demoWorkspaceId,
+        userId: editorUserId,
+        role: "editor",
         createdAt: twoDaysAgo,
       },
     ],
@@ -182,6 +248,7 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         contentType: "post",
         title: null,
         status: "published",
+        approvalNote: null,
         scheduledAt: yesterday,
         publishedAt: yesterday,
         createdBy: demoUserId,
@@ -197,6 +264,7 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         contentType: "text",
         title: null,
         status: "scheduled",
+        approvalNote: null,
         scheduledAt: inTwoHours,
         publishedAt: null,
         createdBy: demoUserId,
@@ -219,9 +287,33 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         contentType: "post",
         title: null,
         status: "queued",
+        approvalNote: null,
         scheduledAt: tomorrowMorning.toISOString(),
         publishedAt: null,
         createdBy: demoUserId,
+        createdAt: isoNow,
+        updatedAt: isoNow,
+      },
+      {
+        id: "post_demo_approval_1",
+        workspaceId: demoWorkspaceId,
+        caption: "Creator Economy 2026: Why cross-platform scheduling & webhook automation beat manual posting every day.",
+        mediaUrls: [
+          {
+            url: "https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1080&q=80",
+            type: "image",
+            mimeType: "image/jpeg",
+            filename: "analytics-deck.jpg",
+          },
+        ],
+        firstComment: "Ready for Monday morning slot once approved!",
+        contentType: "post",
+        title: null,
+        status: "pending_approval",
+        approvalNote: "Submitted by Maya Lin for Admin review",
+        scheduledAt: inTwoDays.toISOString(),
+        publishedAt: null,
+        createdBy: editorUserId,
         createdAt: isoNow,
         updatedAt: isoNow,
       },
@@ -234,6 +326,7 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         contentType: "video",
         title: "API Automation Walkthrough",
         status: "failed",
+        approvalNote: null,
         scheduledAt: yesterday,
         publishedAt: null,
         createdBy: demoUserId,
@@ -249,6 +342,7 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         contentType: "reels",
         title: null,
         status: "draft",
+        approvalNote: null,
         scheduledAt: inTwoDays.toISOString(),
         publishedAt: null,
         createdBy: demoUserId,
@@ -318,6 +412,30 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         updatedAt: isoNow,
       },
       {
+        id: "pc_demo_approval_1",
+        postId: "post_demo_approval_1",
+        channelId: igChannelId,
+        perChannelCaption: null,
+        platformPostId: null,
+        platformPostUrl: null,
+        status: "pending_approval",
+        errorMessage: null,
+        retryCount: 0,
+        updatedAt: isoNow,
+      },
+      {
+        id: "pc_demo_approval_2",
+        postId: "post_demo_approval_1",
+        channelId: threadsChannelId,
+        perChannelCaption: null,
+        platformPostId: null,
+        platformPostUrl: null,
+        status: "pending_approval",
+        errorMessage: null,
+        retryCount: 0,
+        updatedAt: isoNow,
+      },
+      {
         id: "pc_demo_6",
         postId: "post_demo_failed_1",
         channelId: ttChannelId,
@@ -375,13 +493,29 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         id: "wh_demo_001",
         workspaceId: demoWorkspaceId,
         url: "http://localhost:3000/api/webhooks/echo",
-        events: ["post.published", "post.failed", "post.scheduled"],
+        description: "Local Echo Verifier",
+        events: ["post.published", "post.failed", "post.scheduled", "post.approved"],
+        customHeaders: { "X-Environment": "mock-dev" },
         secret: generateWebhookSecret(),
         isActive: true,
         createdAt: twoDaysAgo,
       },
     ],
     webhookDeliveries: [],
+    inboundWebhooks: [
+      {
+        id: "whin_demo_001",
+        workspaceId: demoWorkspaceId,
+        name: "n8n Quick Content Trigger",
+        token: `wh_in_${crypto.randomBytes(12).toString("hex")}`,
+        defaultChannelIds: [igChannelId, fbChannelId],
+        defaultMode: "queue",
+        isActive: true,
+        triggerCount: 3,
+        lastTriggeredAt: yesterday,
+        createdAt: twoDaysAgo,
+      },
+    ],
     comments: [
       {
         id: "cmt_demo_1",
@@ -389,11 +523,130 @@ export function buildDefaultSeedDatabase(): MockDatabase {
         channelId: igChannelId,
         platformPostId: "ig_media_18092341",
         platformCommentId: "ig_cmt_7721",
+        parentId: null,
         author: "@maya.creates",
-        text: "This workflow saves so much tab switching!",
+        text: "This workflow saves so much tab switching! Which camera lens did you shoot this with?",
+        createdAt: yesterday,
+      },
+      {
+        id: "cmt_demo_2",
+        workspaceId: demoWorkspaceId,
+        channelId: fbChannelId,
+        platformPostId: "fb_post_9920114",
+        platformCommentId: "fb_cmt_3319",
+        parentId: null,
+        author: "Rizky Pratama",
+        text: "Can we connect multiple Instagram accounts from one dashboard?",
+        createdAt: isoNow,
+      },
+      {
+        id: "cmt_demo_3",
+        workspaceId: demoWorkspaceId,
+        channelId: ytChannelId,
+        platformPostId: "yt_mock_video_1",
+        platformCommentId: "yt_cmt_8812",
+        parentId: null,
+        author: "@dev_workflow",
+        text: "Subscribed! Please share your n8n webhook payload example.",
+        createdAt: twoDaysAgo,
+      },
+    ],
+    messages: [
+      {
+        id: "msg_demo_1",
+        workspaceId: demoWorkspaceId,
+        channelId: igChannelId,
+        platformMessageId: "ig_dm_5501",
+        sender: "@sarah.design",
+        text: "Hey Vibe Studio! Are you open for a Q1 creator collaboration?",
+        direction: "inbound",
+        isRead: false,
+        createdAt: isoNow,
+      },
+      {
+        id: "msg_demo_2",
+        workspaceId: demoWorkspaceId,
+        channelId: fbChannelId,
+        platformMessageId: "fb_dm_9102",
+        sender: "Budi Santoso",
+        text: "Halo min, jadwal live stream berikutnya kapan ya?",
+        direction: "inbound",
+        isRead: true,
         createdAt: yesterday,
       },
     ],
-    mediaAssets: [],
+    postMetrics: [
+      {
+        id: "pm_demo_1",
+        postChannelId: "pc_demo_1",
+        reach: 14200,
+        impressions: 19840,
+        likes: 942,
+        comments: 68,
+        shares: 124,
+        views: 11200,
+        clicks: 410,
+        collectedAt: isoNow,
+      },
+      {
+        id: "pm_demo_2",
+        postChannelId: "pc_demo_2",
+        reach: 6350,
+        impressions: 8920,
+        likes: 318,
+        comments: 29,
+        shares: 54,
+        views: 4800,
+        clicks: 245,
+        collectedAt: isoNow,
+      },
+    ],
+    channelMetrics,
+    mediaAssets: [
+      {
+        id: "med_demo_1",
+        workspaceId: demoWorkspaceId,
+        uploadedBy: demoUserId,
+        filename: "studio-launch.jpg",
+        url: "https://images.unsplash.com/photo-1611162617474-5b21e879e113?auto=format&fit=crop&w=1080&q=80",
+        mimeType: "image/jpeg",
+        sizeBytes: 342100,
+        folder: "campaigns",
+        createdAt: twoDaysAgo,
+      },
+      {
+        id: "med_demo_2",
+        workspaceId: demoWorkspaceId,
+        uploadedBy: demoUserId,
+        filename: "lighting-setup.jpg",
+        url: "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1080&q=80",
+        mimeType: "image/jpeg",
+        sizeBytes: 418900,
+        folder: "studio",
+        createdAt: twoDaysAgo,
+      },
+      {
+        id: "med_demo_3",
+        workspaceId: demoWorkspaceId,
+        uploadedBy: editorUserId,
+        filename: "analytics-deck.jpg",
+        url: "https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1080&q=80",
+        mimeType: "image/jpeg",
+        sizeBytes: 289400,
+        folder: "campaigns",
+        createdAt: yesterday,
+      },
+      {
+        id: "med_demo_4",
+        workspaceId: demoWorkspaceId,
+        uploadedBy: demoUserId,
+        filename: "creator-desk.jpg",
+        url: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1080&q=80",
+        mimeType: "image/jpeg",
+        sizeBytes: 315200,
+        folder: "studio",
+        createdAt: isoNow,
+      },
+    ],
   };
 }

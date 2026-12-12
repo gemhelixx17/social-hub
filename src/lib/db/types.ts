@@ -12,6 +12,8 @@ export type ChannelStatus = "connected" | "expired" | "needs_reconnect";
 
 export type PostStatus =
   | "draft"
+  | "pending_approval"
+  | "rejected"
   | "scheduled"
   | "queued"
   | "publishing"
@@ -43,14 +45,22 @@ export type WebhookEventType =
   | "post.published"
   | "post.failed"
   | "post.scheduled"
+  | "post.approved"
+  | "post.rejected"
   | "comment.received"
+  | "message.received"
+  | "channel.connected"
   | "channel.disconnected";
 
 export const ALL_WEBHOOK_EVENTS: WebhookEventType[] = [
   "post.published",
   "post.failed",
   "post.scheduled",
+  "post.approved",
+  "post.rejected",
   "comment.received",
+  "message.received",
+  "channel.connected",
   "channel.disconnected",
 ];
 
@@ -104,6 +114,11 @@ export interface WorkspaceMemberRecord {
   createdAt: string;
 }
 
+export interface WorkspaceMemberWithUser extends WorkspaceMemberRecord {
+  userName: string;
+  userEmail: string;
+}
+
 export interface ChannelRecord {
   id: string;
   workspaceId: string;
@@ -130,6 +145,7 @@ export interface PostRecord {
   contentType: ContentType;
   title: string | null;
   status: PostStatus;
+  approvalNote: string | null;
   scheduledAt: string | null;
   publishedAt: string | null;
   createdBy: string;
@@ -186,7 +202,9 @@ export interface WebhookRecord {
   id: string;
   workspaceId: string;
   url: string;
+  description: string | null;
   events: WebhookEventType[];
+  customHeaders: Record<string, string>;
   secret: string;
   isActive: boolean;
   createdAt: string;
@@ -199,7 +217,21 @@ export interface WebhookDeliveryRecord {
   payload: Record<string, unknown>;
   statusCode: number | null;
   response: string | null;
+  durationMs: number | null;
   retryCount: number;
+  createdAt: string;
+}
+
+export interface InboundWebhookRecord {
+  id: string;
+  workspaceId: string;
+  name: string;
+  token: string;
+  defaultChannelIds: string[];
+  defaultMode: "publish_now" | "queue" | "draft";
+  isActive: boolean;
+  triggerCount: number;
+  lastTriggeredAt: string | null;
   createdAt: string;
 }
 
@@ -209,9 +241,47 @@ export interface CommentRecord {
   channelId: string;
   platformPostId: string | null;
   platformCommentId: string;
+  parentId?: string | null;
   author: string;
   text: string;
   createdAt: string;
+}
+
+export interface MessageRecord {
+  id: string;
+  workspaceId: string;
+  channelId: string;
+  platformMessageId: string;
+  sender: string;
+  text: string;
+  direction: "inbound" | "outbound";
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface PostMetricRecord {
+  id: string;
+  postChannelId: string;
+  reach: number;
+  impressions: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  views: number;
+  clicks: number;
+  collectedAt: string;
+}
+
+export interface ChannelMetricRecord {
+  id: string;
+  channelId: string;
+  followers: number;
+  reach: number;
+  impressions: number;
+  engagement: number;
+  clicks: number;
+  views: number;
+  collectedAt: string;
 }
 
 export interface MediaAssetRecord {
@@ -247,6 +317,10 @@ export interface MockDatabase {
   apiKeyUsageLogs: ApiKeyUsageLogRecord[];
   webhooks: WebhookRecord[];
   webhookDeliveries: WebhookDeliveryRecord[];
+  inboundWebhooks: InboundWebhookRecord[];
   comments: CommentRecord[];
+  messages: MessageRecord[];
+  postMetrics: PostMetricRecord[];
+  channelMetrics: ChannelMetricRecord[];
   mediaAssets: MediaAssetRecord[];
 }

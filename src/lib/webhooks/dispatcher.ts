@@ -10,57 +10,69 @@ export interface WebhookDispatchInput {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function deliverWithRetries(
-  webhookId: string,
-  url: string,
-  secret: string,
-  event: WebhookEventType,
-  payload: Record<string, unknown>
-): Promise<void> {
-  const rawBody = JSON.stringify(payload);
-  const signature = signWebhookPayload(secret, rawBody);
-  const maxRetries = 3;
+export async function deliverWebhookPayload(params: {
+  webhookId: string;
+  url: string;
+  secret: string;
+  customHeaders?: Record<string, string>;
+  event: WebhookEventType;
+  payload: Record<string, unknown>;
+  maxRetries?: number;
+}): Promise<{ ok: boolean; statusCode: number | null; durationMs: number }> {
+  const rawBody = JSON.stringify(params.payload);
+  const signature = signWebhookPayload(params.secret, rawBody);
+  const maxRetries = params.maxRetries ?? 3;
+
+  let lastStatus: number | null = null;
+  let lastDuration = 0;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     let statusCode: number | null = null;
     let responseText: string | null = null;
+    const started = Date.now();
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(url, {
+      const res = await fetch(params.url, {
         method: "POST",
         headers: {
+          ...(params.customHeaders || {}),
           "Content-Type": "application/json",
           "X-Signature": signature,
-          "X-Webhook-Event": event,
+          "X-Webhook-Event": params.event,
         },
         body: rawBody,
         signal: controller.signal,
       });
       clearTimeout(timer);
+      lastDuration = Date.now() - started;
       statusCode = res.status;
-      responseText = (await res.text()).slice(0, 1000);
+      lastStatus = statusCode;
+      responseText = (await res.text()).slice(0, 1200);
 
       await store.addWebhookDelivery({
-        webhookId,
-        event,
-        payload,
+        webhookId: params.webhookId,
+        event: params.event,
+        payload: params.payload,
         statusCode,
         response: responseText,
+        durationMs: lastDuration,
         retryCount: attempt,
       });
 
       if (res.ok) {
-        return;
+        return { ok: true, statusCode, durationMs: lastDuration };
       }
     } catch (err) {
+      lastDuration = Date.now() - started;
       responseText = err instanceof Error ? err.message : "Delivery request failed";
       await store.addWebhookDelivery({
-        webhookId,
-        event,
-        payload,
+        webhookId: params.webhookId,
+        event: params.event,
+        payload: params.payload,
         statusCode,
         response: responseText,
+        durationMs: lastDuration,
         retryCount: attempt,
       });
     }
@@ -70,6 +82,8 @@ async function deliverWithRetries(
       await sleep(backoffMs);
     }
   }
+
+  return { ok: false, statusCode: lastStatus, durationMs: lastDuration };
 }
 
 export async function dispatchWorkspaceWebhook(input: WebhookDispatchInput): Promise<void> {
@@ -87,9 +101,18 @@ export async function dispatchWorkspaceWebhook(input: WebhookDispatchInput): Pro
       data: input.data,
     };
 
-    // Fire asynchronously without blocking caller
     void Promise.allSettled(
-      matching.map((w) => deliverWithRetries(w.id, w.url, w.secret, input.event, payload))
+      matching.map((w) =>
+        deliverWebhookPayload({
+          webhookId: w.id,
+          url: w.url,
+          secret: w.secret,
+          customHeaders: w.customHeaders,
+          event: input.event,
+          payload,
+          maxRetries: 3,
+        })
+      )
     );
   } catch (err) {
     console.error("[WebhookDispatcher] Error scheduling delivery:", err);
@@ -98,23 +121,31 @@ export async function dispatchWorkspaceWebhook(input: WebhookDispatchInput): Pro
 
 export async function sendTestWebhookPing(
   workspaceId: string,
-  webhookId: string
-): Promise<boolean> {
+  webhookId: string,
+  event: WebhookEventType = "post.published"
+): Promise<{ ok: boolean; statusCode: number | null; durationMs: number } | null> {
   const webhook = await store.getWebhook(workspaceId, webhookId);
-  if (!webhook) return false;
+  if (!webhook) return null;
   const payload = {
-    event: "post.published",
+    event,
     timestamp: new Date().toISOString(),
     workspace_id: workspaceId,
     data: {
       post_id: "post_test_ping",
       channel_id: "ch_test_ping",
       platform: "instagram",
-      status: "published",
+      status: event.split(".")[1] || "ok",
       url: "https://instagram.com/p/test_ping",
       test: true,
     },
   };
-  await deliverWithRetries(webhook.id, webhook.url, webhook.secret, "post.published", payload);
-  return true;
+  return deliverWebhookPayload({
+    webhookId: webhook.id,
+    url: webhook.url,
+    secret: webhook.secret,
+    customHeaders: webhook.customHeaders,
+    event,
+    payload,
+    maxRetries: 1,
+  });
 }

@@ -8,7 +8,9 @@ import { verifyCsrfOrigin } from "@/lib/security/csrf";
 
 const updateWebhookSchema = z.object({
   url: z.string().url().optional(),
+  description: z.string().max(120).nullable().optional(),
   events: z.array(z.enum(ALL_WEBHOOK_EVENTS as [string, ...string[]])).optional(),
+  customHeaders: z.record(z.string(), z.string()).optional(),
   isActive: z.boolean().optional(),
   rotateSecret: z.boolean().optional(),
 });
@@ -38,7 +40,9 @@ export async function PATCH(
 
   const updated = await store.updateWebhook(auth.session.workspace.id, id, {
     url: parsed.data.url,
+    description: parsed.data.description,
     events: parsed.data.events as typeof ALL_WEBHOOK_EVENTS | undefined,
+    customHeaders: parsed.data.customHeaders,
     isActive: parsed.data.isActive,
     secret: parsed.data.rotateSecret ? generateWebhookSecret() : undefined,
   });

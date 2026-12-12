@@ -9,25 +9,28 @@ import {
   PenSquare,
   ExternalLink,
   AlertTriangle,
-  ChevronDown,
-  ChevronUp,
   Clock,
+  CheckCircle2,
+  XCircle,
+  FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ActionMenu } from "@/components/ui/action-menu";
 import { PlatformIcon } from "@/components/platforms/PlatformBadge";
 import { useToast } from "@/components/ui/toast";
 import type { PostStatus, PostWithRelations } from "@/lib/db/types";
 import { formatDateTime } from "@/lib/utils";
 
 const STATUS_TABS: Array<{ key: "all" | PostStatus; label: string }> = [
-  { key: "all", label: "All Posts" },
+  { key: "all", label: "All" },
+  { key: "pending_approval", label: "Pending Approval" },
   { key: "queued", label: "Queued" },
   { key: "scheduled", label: "Scheduled" },
-  { key: "publishing", label: "Publishing" },
   { key: "published", label: "Published" },
   { key: "failed", label: "Failed" },
   { key: "draft", label: "Drafts" },
+  { key: "rejected", label: "Rejected" },
 ];
 
 export default function QueuePage() {
@@ -35,6 +38,7 @@ export default function QueuePage() {
   const [posts, setPosts] = useState<PostWithRelations[]>([]);
   const [filter, setFilter] = useState<"all" | PostStatus>("all");
   const [expandedLogPostId, setExpandedLogPostId] = useState<string | null>(null);
+  const [expandedCaptions, setExpandedCaptions] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
 
   const loadPosts = async () => {
@@ -71,6 +75,36 @@ export default function QueuePage() {
     }
   };
 
+  const handleApproval = async (
+    postId: string,
+    action: "approve" | "reject" | "submit"
+  ) => {
+    const note =
+      action === "reject"
+        ? window.prompt("Optional feedback note for the author:") || "Needs edits"
+        : undefined;
+    const res = await fetch(`/api/posts/${postId}/approval`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, note }),
+    });
+    if (res.ok) {
+      toast({
+        title:
+          action === "approve"
+            ? "Post approved & moved to queue"
+            : action === "reject"
+            ? "Changes requested"
+            : "Submitted for approval",
+        variant: action === "reject" ? "info" : "success",
+      });
+      await loadPosts();
+    } else {
+      const data = await res.json();
+      toast({ title: "Action failed", description: data.error, variant: "error" });
+    }
+  };
+
   const handleDelete = async (postId: string) => {
     if (!confirm("Delete this post?")) return;
     const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
@@ -88,7 +122,7 @@ export default function QueuePage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Publishing Queue</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Track queued slots, scheduled posts, published URLs, and retry failed deliveries.
+            Manage queued slots, scheduled posts, approvals, and publish logs.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -114,6 +148,13 @@ export default function QueuePage() {
             tab.key === "all"
               ? posts.length
               : posts.filter((p) => p.status === tab.key).length;
+          if (
+            (tab.key === "pending_approval" || tab.key === "rejected") &&
+            count === 0 &&
+            filter !== tab.key
+          ) {
+            return null;
+          }
           return (
             <button
               key={tab.key}
@@ -149,18 +190,21 @@ export default function QueuePage() {
         <div className="space-y-3">
           {filtered.map((post) => {
             const expanded = expandedLogPostId === post.id;
+            const captionExpanded = !!expandedCaptions[post.id];
+            const isLongCaption = post.caption.length > 140;
+
             return (
-              <div key={post.id} className="rounded-xl border bg-card p-5">
-                <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
+              <div key={post.id} className="rounded-xl border bg-card p-4 sm:p-5">
+                <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                   <div className="min-w-0 flex-1 space-y-2.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge
                         variant={
                           post.status === "published"
                             ? "success"
-                            : post.status === "failed"
+                            : post.status === "failed" || post.status === "rejected"
                             ? "destructive"
-                            : post.status === "publishing"
+                            : post.status === "publishing" || post.status === "pending_approval"
                             ? "warning"
                             : post.status === "queued"
                             ? "default"
@@ -168,33 +212,61 @@ export default function QueuePage() {
                         }
                         className="capitalize"
                       >
-                        {post.status}
+                        {post.status.replace("_", " ")}
                       </Badge>
                       <Badge variant="outline" className="uppercase">
                         {post.contentType}
                       </Badge>
                       <span className="text-xs text-muted-foreground">
                         {post.status === "published"
-                          ? `Published: ${formatDateTime(post.publishedAt)}`
+                          ? `Published ${formatDateTime(post.publishedAt)}`
                           : post.scheduledAt
-                          ? `Scheduled: ${formatDateTime(post.scheduledAt)}`
+                          ? `Scheduled ${formatDateTime(post.scheduledAt)}`
                           : "Unscheduled draft"}
                       </span>
                     </div>
 
-                    <p className="whitespace-pre-wrap text-sm text-foreground">
-                      {post.caption || "(No caption)"}
-                    </p>
+                    <div>
+                      <p
+                        className={`whitespace-pre-wrap text-sm text-foreground ${
+                          !captionExpanded && isLongCaption ? "line-clamp-2" : ""
+                        }`}
+                      >
+                        {post.caption || "(No caption)"}
+                      </p>
+                      {isLongCaption && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedCaptions((p) => ({
+                              ...p,
+                              [post.id]: !p[post.id],
+                            }))
+                          }
+                          className="mt-0.5 text-xs font-medium text-primary hover:underline"
+                        >
+                          {captionExpanded ? "Show less" : "Read more"}
+                        </button>
+                      )}
+                    </div>
+
+                    {post.approvalNote && (
+                      <p className="text-xs text-amber-700 dark:text-amber-300">
+                        Approval note: {post.approvalNote}
+                      </p>
+                    )}
 
                     {/* Per-Channel Status Chips */}
                     <div className="flex flex-wrap gap-2">
                       {post.postChannels.map((pc) => (
                         <div
                           key={pc.id}
-                          className="inline-flex items-center gap-2 rounded-lg border bg-background px-2.5 py-1.5 text-xs"
+                          className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1 text-xs"
                         >
-                          {pc.channel && <PlatformIcon platform={pc.channel.platform} className="h-5 w-5 text-[9px]" />}
-                          <span className="font-medium">
+                          {pc.channel && (
+                            <PlatformIcon platform={pc.channel.platform} className="h-4 w-4" />
+                          )}
+                          <span className="max-w-[140px] truncate font-medium">
                             {pc.channel?.displayName || pc.channelId}
                           </span>
                           <Badge
@@ -207,7 +279,7 @@ export default function QueuePage() {
                             }
                             className="px-1.5 py-0 text-[10px]"
                           >
-                            {pc.status}
+                            {pc.status.replace("_", " ")}
                           </Badge>
                           {pc.platformPostUrl && (
                             <a
@@ -242,10 +314,16 @@ export default function QueuePage() {
                     )}
                   </div>
 
-                  {/* Actions */}
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {/* Contextual Primary Action + Clean Overflow Menu */}
+                  <div className="flex shrink-0 items-center gap-2">
+                    {post.status === "pending_approval" && (
+                      <Button size="sm" onClick={() => void handleApproval(post.id, "approve")}>
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Approve
+                      </Button>
+                    )}
                     {post.status === "failed" && (
-                      <Button size="sm" onClick={() => handleRetry(post.id)}>
+                      <Button size="sm" onClick={() => void handleRetry(post.id)}>
                         <RotateCcw className="h-3.5 w-3.5" />
                         Retry
                       </Button>
@@ -253,31 +331,50 @@ export default function QueuePage() {
                     {(post.status === "scheduled" ||
                       post.status === "queued" ||
                       post.status === "draft") && (
-                      <Button size="sm" variant="outline" onClick={() => handlePublishNow(post.id)}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void handlePublishNow(post.id)}
+                      >
                         <Send className="h-3.5 w-3.5" />
                         Publish Now
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setExpandedLogPostId(expanded ? null : post.id)}
-                    >
-                      Logs
-                      {expanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="text-destructive"
-                      onClick={() => handleDelete(post.id)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+
+                    <ActionMenu
+                      items={[
+                        ...(post.status === "pending_approval"
+                          ? [
+                              {
+                                label: "Request Changes",
+                                icon: <XCircle className="h-3.5 w-3.5" />,
+                                onClick: () => void handleApproval(post.id, "reject"),
+                              },
+                            ]
+                          : []),
+                        ...(post.status === "draft" || post.status === "rejected"
+                          ? [
+                              {
+                                label: "Submit for Approval",
+                                icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+                                onClick: () => void handleApproval(post.id, "submit"),
+                              },
+                            ]
+                          : []),
+                        {
+                          label: expanded ? "Hide Publish Logs" : "View Publish Logs",
+                          icon: <FileText className="h-3.5 w-3.5" />,
+                          onClick: () => setExpandedLogPostId(expanded ? null : post.id),
+                        },
+                        {
+                          label: "Delete Post",
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          destructive: true,
+                          dividerBefore: true,
+                          onClick: () => void handleDelete(post.id),
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
 
@@ -289,7 +386,9 @@ export default function QueuePage() {
                     </p>
                     <div className="space-y-1.5">
                       {post.postChannels.flatMap((pc) => pc.publishLogs || []).length === 0 ? (
-                        <p className="text-xs text-muted-foreground">No publish attempts logged yet.</p>
+                        <p className="text-xs text-muted-foreground">
+                          No publish attempts logged yet.
+                        </p>
                       ) : (
                         post.postChannels.flatMap((pc) =>
                           (pc.publishLogs || []).map((log) => (
@@ -298,8 +397,8 @@ export default function QueuePage() {
                               className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/50 px-3 py-2 font-mono text-[11px]"
                             >
                               <span>
-                                [{log.status.toUpperCase()}] {pc.channel?.platform || pc.channelId} —{" "}
-                                {log.error || JSON.stringify(log.response)}
+                                [{log.status.toUpperCase()}] {pc.channel?.platform || pc.channelId}{" "}
+                                — {log.error || JSON.stringify(log.response)}
                               </span>
                               <span className="text-muted-foreground">
                                 {formatDateTime(log.createdAt)}

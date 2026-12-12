@@ -7,6 +7,7 @@ import { getPlatformAdapter } from "@/lib/platforms";
 import { encryptSecret } from "@/lib/security/crypto";
 import { verifyCsrfOrigin } from "@/lib/security/csrf";
 import { getAppBaseUrl, isMockMode } from "@/lib/utils";
+import { dispatchWorkspaceWebhook } from "@/lib/webhooks/dispatcher";
 
 const mockConnectSchema = z.object({
   username: z.string().min(2).max(64),
@@ -38,6 +39,16 @@ async function saveConnectedProfiles(
       tokenExpiresAt: expiresAt,
       status: "connected",
       metadata: p.metadata,
+    });
+    await dispatchWorkspaceWebhook({
+      workspaceId,
+      event: "channel.connected",
+      data: {
+        channel_id: channel.id,
+        platform: channel.platform,
+        username: channel.username,
+        status: "connected",
+      },
     });
     saved.push(channel);
   }

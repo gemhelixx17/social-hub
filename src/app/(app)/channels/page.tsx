@@ -11,10 +11,14 @@ import {
   Clock,
   CheckCircle2,
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
+import { ActionMenu } from "@/components/ui/action-menu";
 import { PlatformBadge, PlatformIcon } from "@/components/platforms/PlatformBadge";
 import { useToast } from "@/components/ui/toast";
 import type { ChannelRecord, Platform } from "@/lib/db/types";
@@ -29,7 +33,8 @@ function ChannelsContent() {
   const { toast } = useToast();
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showConnectPicker, setShowConnectPicker] = useState(false);
+  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [showMetaDetails, setShowMetaDetails] = useState(false);
   const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
   const [scheduleDays, setScheduleDays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [scheduleTimesText, setScheduleTimesText] = useState("09:00, 13:00, 19:00");
@@ -157,82 +162,84 @@ function ChannelsContent() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Connected Channels</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Connect multiple accounts per platform and manage posting schedules &amp; OAuth tokens.
+            Manage social accounts, queue posting slots, and OAuth token health.
           </p>
         </div>
-        <Button onClick={() => setShowConnectPicker((v) => !v)}>
+        <Button onClick={() => setShowConnectModal(true)}>
           <Plus className="h-4 w-4" />
           Connect New Channel
         </Button>
       </div>
 
-      {/* Meta Documentation Helper Banner */}
-      <div className="rounded-xl border border-primary/25 bg-accent/50 p-4">
-        <div className="flex items-start gap-3">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-          <div className="space-y-1 text-xs">
-            <p className="font-semibold text-foreground">
-              Meta Connection Flow (Facebook Page → Instagram Business)
-            </p>
-            <p className="text-muted-foreground">
-              Meta&apos;s official Graph API requires connecting a <strong>Facebook Page first</strong>.
-              Your <strong>Instagram Business / Creator</strong> account is discovered and linked through
-              that Facebook Page. Personal Instagram accounts cannot publish via API.
-            </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Badge variant={hasFacebookPage ? "success" : "warning"}>
-                {hasFacebookPage ? "1. Facebook Page Connected" : "1. Connect Facebook Page First"}
-              </Badge>
-              <span className="text-muted-foreground">→</span>
-              <Badge variant="outline">2. Link Instagram Business Account</Badge>
-            </div>
+      {/* Compact Meta Connection Helper */}
+      <div className="rounded-xl border border-primary/20 bg-accent/40 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <Info className="h-4 w-4 shrink-0 text-primary" />
+            <span className="font-medium text-foreground">
+              Meta flow: Connect Facebook Page first, then link Instagram Business.
+            </span>
+            <Badge variant={hasFacebookPage ? "success" : "warning"}>
+              {hasFacebookPage ? "Facebook Page Ready" : "FB Page Needed"}
+            </Badge>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowMetaDetails((v) => !v)}
+            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+          >
+            {showMetaDetails ? "Hide details" : "How Meta linking works"}
+            {showMetaDetails ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
+        {showMetaDetails && (
+          <p className="mt-2 border-t border-primary/15 pt-2 text-xs text-muted-foreground">
+            Meta&apos;s official Graph API discovers Instagram Business / Creator accounts through
+            the Facebook Page they are linked to in Meta Business Suite. Personal Instagram
+            accounts cannot publish via API.
+          </p>
+        )}
       </div>
 
-      {/* Connect New Channel Picker */}
-      {showConnectPicker && (
-        <div className="rounded-xl border bg-card p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-semibold">Select a Platform to Connect</h2>
-              <p className="text-xs text-muted-foreground">
-                Phase 1 supports 5 official platform integrations. Multiple accounts per platform allowed.
-              </p>
-            </div>
-            <Button variant="ghost" size="sm" onClick={() => setShowConnectPicker(false)}>
-              Close
-            </Button>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {SUPPORTED_PLATFORMS.map((platform) => {
-              const cfg = PLATFORM_LIMITS[platform];
-              const igBlocked = platform === "instagram" && !hasFacebookPage;
-              return (
-                <div
-                  key={platform}
-                  className="flex flex-col justify-between rounded-xl border bg-background/60 p-4"
-                >
-                  <div>
-                    <PlatformBadge platform={platform} />
-                    <p className="mt-2.5 text-xs text-muted-foreground">{cfg.oauthNote}</p>
-                  </div>
-                  <Button
-                    size="sm"
-                    className="mt-4 w-full"
-                    variant={igBlocked ? "outline" : "default"}
-                    onClick={() => startOAuth(platform)}
-                  >
-                    <Link2 className="h-3.5 w-3.5" />
-                    {igBlocked ? "Connect FB First" : `Connect ${cfg.displayName}`}
-                  </Button>
+      {/* Connect Channel Modal */}
+      <Modal
+        open={showConnectModal}
+        onClose={() => setShowConnectModal(false)}
+        title="Connect a Social Channel"
+        description="Authorize an official integration. Multiple accounts per platform are supported."
+        className="max-w-2xl"
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {SUPPORTED_PLATFORMS.map((platform) => {
+            const cfg = PLATFORM_LIMITS[platform];
+            const igBlocked = platform === "instagram" && !hasFacebookPage;
+            return (
+              <div
+                key={platform}
+                className="flex flex-col justify-between rounded-xl border bg-background/70 p-4"
+              >
+                <div>
+                  <PlatformBadge platform={platform} />
+                  <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">{cfg.oauthNote}</p>
                 </div>
-              );
-            })}
-          </div>
+                <Button
+                  size="sm"
+                  className="mt-4 w-full"
+                  variant={igBlocked ? "outline" : "default"}
+                  onClick={() => startOAuth(platform)}
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  {igBlocked ? "Connect FB Page First" : `Connect ${cfg.displayName}`}
+                </Button>
+              </div>
+            );
+          })}
         </div>
-      )}
+      </Modal>
 
       {/* Connected Channels List */}
       {loading ? (
@@ -243,9 +250,9 @@ function ChannelsContent() {
         <div className="rounded-xl border bg-card p-12 text-center">
           <p className="text-base font-semibold">No channels connected yet</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Click &quot;Connect New Channel&quot; above to authorize your first social account.
+            Click &quot;Connect New Channel&quot; to authorize your first social account.
           </p>
-          <Button className="mt-4" onClick={() => setShowConnectPicker(true)}>
+          <Button className="mt-4" onClick={() => setShowConnectModal(true)}>
             <Plus className="h-4 w-4" />
             Connect New Channel
           </Button>
@@ -260,15 +267,18 @@ function ChannelsContent() {
             const isPersonalWarning =
               (ch.platform === "instagram" || ch.platform === "tiktok") &&
               ch.metadata.accountType === "personal";
+            const needsAttention = ch.status !== "connected";
 
             return (
-              <div key={ch.id} className="rounded-xl border bg-card p-5">
-                <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-                  <div className="flex items-start gap-3.5">
-                    <PlatformIcon platform={ch.platform} className="mt-0.5 h-10 w-10 text-xs" />
-                    <div className="space-y-1">
+              <div key={ch.id} className="rounded-xl border bg-card p-4 sm:p-5">
+                <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                  <div className="flex min-w-0 items-start gap-3.5">
+                    <PlatformIcon platform={ch.platform} className="mt-0.5 h-10 w-10" />
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-base font-semibold">{ch.displayName}</span>
+                        <span className="truncate text-sm font-semibold sm:text-base">
+                          {ch.displayName}
+                        </span>
                         <span className="text-xs text-muted-foreground">@{ch.username}</span>
                         <Badge
                           variant={
@@ -279,8 +289,11 @@ function ChannelsContent() {
                               : "destructive"
                           }
                         >
-                          {ch.status === "connected" && <CheckCircle2 className="h-3 w-3" />}
-                          {ch.status !== "connected" && <AlertTriangle className="h-3 w-3" />}
+                          {ch.status === "connected" ? (
+                            <CheckCircle2 className="h-3 w-3" />
+                          ) : (
+                            <AlertTriangle className="h-3 w-3" />
+                          )}
                           {ch.status === "connected"
                             ? "Connected"
                             : ch.status === "expired"
@@ -294,67 +307,78 @@ function ChannelsContent() {
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                        <span>ID: {ch.platformUserId}</span>
-                        <span>Expires: {formatDateTime(ch.tokenExpiresAt)}</span>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>Queue: {slots.times.length} slots/day</span>
+                        <span>·</span>
+                        <span>Expires {formatDateTime(ch.tokenExpiresAt)}</span>
                         {ch.metadata.linkedFacebookPageName && (
-                          <span>
-                            Linked FB Page: <strong>{ch.metadata.linkedFacebookPageName}</strong>
-                          </span>
+                          <>
+                            <span>·</span>
+                            <span>via {ch.metadata.linkedFacebookPageName}</span>
+                          </>
                         )}
                       </div>
 
                       {isPersonalWarning && (
                         <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
-                          Warning: {PLATFORM_LIMITS[ch.platform].displayName} requires Business/Creator
-                          account for API publishing.
+                          {PLATFORM_LIMITS[ch.platform].displayName} API requires a Business or
+                          Creator account.
                         </p>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openScheduleEditor(ch)}
-                    >
-                      <Clock className="h-3.5 w-3.5" />
-                      Queue Slots ({slots.times.length}/day)
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busyId === ch.id}
-                      onClick={() => handleRefreshToken(ch.id)}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Refresh Token
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => startOAuth(ch.platform)}
-                    >
-                      Reconnect
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleSimulateExpiry(ch)}
-                      title="Toggle expired status for testing"
-                    >
-                      {ch.status === "connected" ? "Test Expiry" : "Mark Active"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      disabled={busyId === ch.id}
-                      onClick={() => handleDisconnect(ch.id, ch.displayName)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Disconnect
-                    </Button>
+                  {/* Single Primary Action + Clean Overflow Menu */}
+                  <div className="flex shrink-0 items-center gap-2">
+                    {needsAttention ? (
+                      <Button size="sm" onClick={() => startOAuth(ch.platform)}>
+                        Reconnect
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openScheduleEditor(ch)}
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        Queue Slots
+                      </Button>
+                    )}
+
+                    <ActionMenu
+                      items={[
+                        {
+                          label: "Edit Queue Slots",
+                          icon: <Clock className="h-3.5 w-3.5" />,
+                          onClick: () => openScheduleEditor(ch),
+                        },
+                        {
+                          label: "Refresh Token",
+                          icon: <RefreshCw className="h-3.5 w-3.5" />,
+                          disabled: busyId === ch.id,
+                          onClick: () => void handleRefreshToken(ch.id),
+                        },
+                        {
+                          label: "Reconnect OAuth",
+                          icon: <Link2 className="h-3.5 w-3.5" />,
+                          onClick: () => startOAuth(ch.platform),
+                        },
+                        {
+                          label:
+                            ch.status === "connected" ? "Simulate Token Expiry" : "Mark Active",
+                          icon: <AlertTriangle className="h-3.5 w-3.5" />,
+                          onClick: () => void handleSimulateExpiry(ch),
+                        },
+                        {
+                          label: "Disconnect Channel",
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          destructive: true,
+                          dividerBefore: true,
+                          disabled: busyId === ch.id,
+                          onClick: () => void handleDisconnect(ch.id, ch.displayName),
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
 
@@ -373,7 +397,9 @@ function ChannelsContent() {
                             type="button"
                             onClick={() =>
                               setScheduleDays((prev) =>
-                                prev.includes(idx) ? prev.filter((d) => d !== idx) : [...prev, idx].sort()
+                                prev.includes(idx)
+                                  ? prev.filter((d) => d !== idx)
+                                  : [...prev, idx].sort()
                               )
                             }
                             className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
