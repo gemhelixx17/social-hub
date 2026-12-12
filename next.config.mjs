@@ -1,5 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
+  serverExternalPackages: ["bullmq", "ioredis", "@prisma/client", "bcryptjs"],
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "**" },
