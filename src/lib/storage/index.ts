@@ -64,40 +64,82 @@ export function validateUploadFile(
   };
 }
 
+export interface S3StorageConfig {
+  endpoint?: string;
+  region: string;
+  bucket?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  publicBaseUrl?: string;
+}
+
+export function resolveS3Config(): S3StorageConfig {
+  const endpoint =
+    process.env.S3_ENDPOINT || process.env.AWS_ENDPOINT_URL_S3 || undefined;
+  const region = process.env.S3_REGION || process.env.AWS_REGION || "auto";
+  const bucket =
+    process.env.S3_BUCKET ||
+    process.env.AWS_S3_BUCKET ||
+    (process.env.AWS_ENDPOINT_URL_S3 ? "storage" : undefined);
+  const accessKeyId =
+    process.env.S3_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID || undefined;
+  const secretAccessKey =
+    process.env.S3_SECRET_ACCESS_KEY ||
+    process.env.AWS_SECRET_ACCESS_KEY ||
+    undefined;
+  const publicBaseUrl = process.env.S3_PUBLIC_BASE_URL || undefined;
+
+  return {
+    endpoint,
+    region,
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    publicBaseUrl,
+  };
+}
+
+export function buildPublicS3Url(cfg: S3StorageConfig, key: string): string {
+  if (cfg.publicBaseUrl) {
+    return `${cfg.publicBaseUrl.replace(/\/$/, "")}/${key}`;
+  }
+  if (cfg.endpoint) {
+    return `${cfg.endpoint.replace(/\/$/, "")}/${cfg.bucket}/${key}`;
+  }
+  return `https://${cfg.bucket}.s3.amazonaws.com/${key}`;
+}
+
 export async function saveUploadedMedia(params: {
   buffer: Buffer;
   safeFilename: string;
   mimeType: string;
   workspaceId: string;
 }): Promise<string> {
+  const cfg = resolveS3Config();
   const hasS3 =
     !isMockMode() &&
-    process.env.S3_BUCKET &&
-    process.env.S3_ACCESS_KEY_ID &&
-    process.env.S3_SECRET_ACCESS_KEY;
+    Boolean(cfg.bucket && cfg.accessKeyId && cfg.secretAccessKey);
 
   if (hasS3) {
     const client = new S3Client({
-      region: process.env.S3_REGION || "auto",
-      endpoint: process.env.S3_ENDPOINT || undefined,
+      region: cfg.region,
+      endpoint: cfg.endpoint,
+      forcePathStyle: Boolean(cfg.endpoint),
       credentials: {
-        accessKeyId: process.env.S3_ACCESS_KEY_ID!,
-        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
+        accessKeyId: cfg.accessKeyId!,
+        secretAccessKey: cfg.secretAccessKey!,
       },
     });
     const key = `workspaces/${params.workspaceId}/${params.safeFilename}`;
     await client.send(
       new PutObjectCommand({
-        Bucket: process.env.S3_BUCKET!,
+        Bucket: cfg.bucket!,
         Key: key,
         Body: params.buffer,
         ContentType: params.mimeType,
       })
     );
-    const base =
-      process.env.S3_PUBLIC_BASE_URL ||
-      `https://${process.env.S3_BUCKET}.s3.amazonaws.com`;
-    return `${base.replace(/\/$/, "")}/${key}`;
+    return buildPublicS3Url(cfg, key);
   }
 
   const uploadDir = path.join(process.cwd(), "public", "uploads");

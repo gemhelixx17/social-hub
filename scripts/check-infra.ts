@@ -1,8 +1,10 @@
 import { execSync } from "child_process";
 import fs from "fs";
 import path from "path";
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { PrismaClient } from "@prisma/client";
 import Redis from "ioredis";
+import { buildPublicS3Url, resolveS3Config } from "../src/lib/storage";
 
 function loadDotEnv() {
   const envPath = path.resolve(process.cwd(), ".env");
@@ -76,7 +78,7 @@ async function main() {
   const metaReady = Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET);
   const threadsReady = Boolean(process.env.THREADS_APP_ID && process.env.THREADS_APP_SECRET);
 
-  console.log("[1/3] Environment & Secrets");
+  console.log("[1/4] Environment & Secrets");
   console.log(`  MOCK_MODE          : ${process.env.MOCK_MODE || "true"}`);
   console.log(`  NEXT_PUBLIC_APP_URL: ${process.env.NEXT_PUBLIC_APP_URL || "(unset)"}`);
   console.log(`  ENCRYPTION_KEY     : ${encValid ? "OK (64 hex chars)" : "INVALID (need 64 hex chars)"}`);
@@ -86,9 +88,10 @@ async function main() {
 
   let pgOk = false;
   let redisOk = false;
+  let s3Ok = false;
 
   // 2. Check PostgreSQL
-  console.log("\n[2/3] PostgreSQL (DATABASE_URL)");
+  console.log("\n[2/4] PostgreSQL (DATABASE_URL)");
   const dbUrl = process.env.DATABASE_URL;
   if (!dbUrl) {
     console.log("  ERROR: DATABASE_URL is not set in .env");
@@ -201,7 +204,7 @@ async function main() {
   }
 
   // 3. Check Redis
-  console.log("\n[3/3] Redis (REDIS_URL)");
+  console.log("\n[3/4] Redis (REDIS_URL)");
   const redisUrl = process.env.REDIS_URL;
   if (!redisUrl) {
     console.log("  ERROR: REDIS_URL is not set in .env");
@@ -253,14 +256,64 @@ async function main() {
     }
   }
 
-  console.log("\n=== Summary ===");
-  console.log(`  PostgreSQL: ${pgOk ? "PASS" : "FAIL"}`);
-  console.log(`  Redis     : ${redisOk ? "PASS" : "FAIL"}`);
+  // 4. Check Object Storage (S3 / Cloudflare R2 / Neon Object Storage)
+  console.log("\n[4/4] Object Storage (S3 / Neon)");
+  const s3Cfg = resolveS3Config();
+  if (!s3Cfg.bucket || !s3Cfg.accessKeyId || !s3Cfg.secretAccessKey) {
+    console.log("  SKIPPED / NOT CONFIGURED: Set S3_* or AWS_* credentials in .env");
+  } else {
+    console.log(
+      `  Target: endpoint=${s3Cfg.endpoint || "aws-s3"} · region=${s3Cfg.region} · bucket=${s3Cfg.bucket}`
+    );
+    const client = new S3Client({
+      region: s3Cfg.region,
+      endpoint: s3Cfg.endpoint,
+      forcePathStyle: Boolean(s3Cfg.endpoint),
+      credentials: {
+        accessKeyId: s3Cfg.accessKeyId,
+        secretAccessKey: s3Cfg.secretAccessKey,
+      },
+    });
+    const probeKey = `healthcheck/probe-${Date.now()}.txt`;
+    const probeBody = `sosmed-hub-storage-check-${Date.now()}`;
+    try {
+      await client.send(
+        new PutObjectCommand({
+          Bucket: s3Cfg.bucket,
+          Key: probeKey,
+          Body: probeBody,
+          ContentType: "text/plain",
+        })
+      );
+      const publicUrl = buildPublicS3Url(s3Cfg, probeKey);
+      const res = await fetch(publicUrl);
+      const bodyText = await res.text();
+      if (!res.ok || bodyText !== probeBody) {
+        console.log(
+          `  PUT OK, but public GET returned HTTP ${res.status}. Pastikan bucket "${s3Cfg.bucket}" diatur ke public_read!`
+        );
+      } else {
+        s3Ok = true;
+        console.log(`  CONNECTED: PUT=OK · Public GET (${res.status})=OK`);
+      }
+      await client
+        .send(new DeleteObjectCommand({ Bucket: s3Cfg.bucket, Key: probeKey }))
+        .catch(() => {});
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.log(`  FAILED: ${msg}`);
+    }
+  }
 
-  if (!pgOk || !redisOk) {
+  console.log("\n=== Summary ===");
+  console.log(`  PostgreSQL    : ${pgOk ? "PASS" : "FAIL"}`);
+  console.log(`  Redis         : ${redisOk ? "PASS" : "FAIL"}`);
+  console.log(`  Object Storage: ${s3Ok ? "PASS" : "FAIL"}`);
+
+  if (!pgOk || !redisOk || !s3Ok) {
     process.exit(1);
   }
-  console.log("\nAll infrastructure checks passed! Ready for `MOCK_MODE=false`.");
+  console.log("\nAll 4/4 infrastructure checks passed! Ready for `MOCK_MODE=false`.");
   process.exit(0);
 }
 
