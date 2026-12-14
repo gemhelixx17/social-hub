@@ -27,7 +27,8 @@ export const facebookAdapter: PlatformAdapter = {
       client_id: process.env.META_APP_ID,
       redirect_uri: redirectUri,
       state,
-      scope: "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement",
+      scope:
+        "pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_engagement,business_management",
       response_type: "code",
     });
     return `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`;
@@ -204,9 +205,24 @@ export const facebookAdapter: PlatformAdapter = {
       throw new Error(json.error?.message || "Facebook publish failed");
     }
     const id = json.post_id || json.id!;
+    let permalink = `https://facebook.com/${id}`;
+    try {
+      const infoRes = await fetch(
+        `${META_GRAPH}/${id}?fields=permalink_url&access_token=${encodeURIComponent(
+          channel.accessToken
+        )}`
+      );
+      if (infoRes.ok) {
+        const infoJson = (await infoRes.json()) as { permalink_url?: string };
+        if (infoJson.permalink_url) permalink = infoJson.permalink_url;
+      }
+    } catch {
+      // Fall back to default Facebook post URL if permalink fetch fails
+    }
+
     return {
       platformPostId: id,
-      platformPostUrl: `https://facebook.com/${id}`,
+      platformPostUrl: permalink,
       rawResponse: json as unknown as Record<string, unknown>,
     };
   },

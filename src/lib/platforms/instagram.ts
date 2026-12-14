@@ -15,6 +15,61 @@ import type {
 
 const META_GRAPH = "https://graph.facebook.com/v21.0";
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForInstagramContainerReady(
+  creationId: string,
+  accessToken: string
+): Promise<void> {
+  const maxAttempts = 30;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const res = await fetch(
+      `${META_GRAPH}/${creationId}?fields=status_code,status&access_token=${encodeURIComponent(
+        accessToken
+      )}`
+    );
+    const json = (await res.json()) as {
+      status_code?: string;
+      status?: string;
+      error?: { message?: string };
+    };
+    if (!res.ok) {
+      throw new Error(
+        json.error?.message || "Failed to check Instagram media container status."
+      );
+    }
+
+    const code = json.status_code;
+    if (!code || code === "FINISHED" || code === "PUBLISHED") {
+      return;
+    }
+    if (code === "ERROR" || code === "EXPIRED") {
+      throw new Error(
+        json.status || `Instagram media container processing failed (${code}).`
+      );
+    }
+
+    await sleep(3000);
+  }
+  throw new Error("Timed out waiting for Instagram media container processing.");
+}
+
+async function createInstagramContainer(
+  igUserId: string,
+  body: Record<string, unknown>
+): Promise<string> {
+  const res = await fetch(`${META_GRAPH}/${igUserId}/media`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json()) as { id?: string; error?: { message: string } };
+  if (!res.ok || !json.id) {
+    throw new Error(json.error?.message || "Instagram media container creation failed");
+  }
+  return json.id;
+}
+
 export const instagramAdapter: PlatformAdapter = {
   platform: "instagram",
   config: PLATFORM_LIMITS.instagram,
@@ -28,7 +83,7 @@ export const instagramAdapter: PlatformAdapter = {
       redirect_uri: redirectUri,
       state,
       scope:
-        "instagram_basic,instagram_content_publish,instagram_manage_comments,pages_show_list,pages_read_engagement",
+        "instagram_basic,instagram_content_publish,instagram_manage_comments,pages_show_list,pages_read_engagement,business_management",
       response_type: "code",
     });
     return `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`;
@@ -202,42 +257,68 @@ export const instagramAdapter: PlatformAdapter = {
     }
 
     const igUserId = channel.metadata.igBusinessAccountId || channel.platformUserId;
-    const media = payload.mediaUrls[0];
+    const isCarousel =
+      effectiveType === "carousel" ||
+      (effectiveType !== "story" && payload.mediaUrls.length > 1);
 
-    const containerBody: Record<string, unknown> = {
-      caption: payload.caption,
-      access_token: channel.accessToken,
-    };
-    if (effectiveType === "reels" || media.type === "video") {
-      containerBody.media_type = effectiveType === "story" ? "STORIES" : "REELS";
-      containerBody.video_url = media.url;
-      if (opts?.share_to_feed !== undefined) containerBody.share_to_feed = opts.share_to_feed;
-      if (opts?.cover_url) containerBody.cover_url = opts.cover_url;
-      if (opts?.collaborators?.length) containerBody.collaborators = opts.collaborators;
-    } else {
-      if (effectiveType === "story") {
-        containerBody.media_type = "STORIES";
+    let parentCreationId: string;
+
+    if (isCarousel) {
+      const childIds: string[] = [];
+      for (const item of payload.mediaUrls.slice(0, 10)) {
+        const childBody: Record<string, unknown> = {
+          is_carousel_item: true,
+          access_token: channel.accessToken,
+        };
+        if (item.type === "video") {
+          childBody.media_type = "VIDEO";
+          childBody.video_url = item.url;
+        } else {
+          childBody.image_url = item.url;
+        }
+        const childId = await createInstagramContainer(igUserId, childBody);
+        await waitForInstagramContainerReady(childId, channel.accessToken);
+        childIds.push(childId);
       }
-      containerBody.image_url = media.url;
-      if (opts?.alt_text) containerBody.alt_text = opts.alt_text;
-      if (opts?.collaborators?.length) containerBody.collaborators = opts.collaborators;
+
+      parentCreationId = await createInstagramContainer(igUserId, {
+        media_type: "CAROUSEL",
+        children: childIds.join(","),
+        caption: payload.caption,
+        access_token: channel.accessToken,
+        ...(opts?.collaborators?.length ? { collaborators: opts.collaborators } : {}),
+      });
+    } else {
+      const media = payload.mediaUrls[0];
+      const containerBody: Record<string, unknown> = {
+        caption: payload.caption,
+        access_token: channel.accessToken,
+      };
+      if (effectiveType === "reels" || media.type === "video") {
+        containerBody.media_type = effectiveType === "story" ? "STORIES" : "REELS";
+        containerBody.video_url = media.url;
+        if (opts?.share_to_feed !== undefined) containerBody.share_to_feed = opts.share_to_feed;
+        if (opts?.cover_url) containerBody.cover_url = opts.cover_url;
+        if (opts?.collaborators?.length) containerBody.collaborators = opts.collaborators;
+      } else {
+        if (effectiveType === "story") {
+          containerBody.media_type = "STORIES";
+        }
+        containerBody.image_url = media.url;
+        if (opts?.alt_text) containerBody.alt_text = opts.alt_text;
+        if (opts?.collaborators?.length) containerBody.collaborators = opts.collaborators;
+      }
+
+      parentCreationId = await createInstagramContainer(igUserId, containerBody);
     }
 
-    const containerRes = await fetch(`${META_GRAPH}/${igUserId}/media`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(containerBody),
-    });
-    const containerJson = (await containerRes.json()) as { id?: string; error?: { message: string } };
-    if (!containerRes.ok || !containerJson.id) {
-      throw new Error(containerJson.error?.message || "Instagram media container creation failed");
-    }
+    await waitForInstagramContainerReady(parentCreationId, channel.accessToken);
 
     const publishRes = await fetch(`${META_GRAPH}/${igUserId}/media_publish`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        creation_id: containerJson.id,
+        creation_id: parentCreationId,
         access_token: channel.accessToken,
       }),
     });
@@ -246,9 +327,27 @@ export const instagramAdapter: PlatformAdapter = {
       throw new Error(publishJson.error?.message || "Instagram media_publish failed");
     }
 
+    let permalink =
+      effectiveType === "reels"
+        ? `https://instagram.com/reel/${publishJson.id}`
+        : `https://instagram.com/p/${publishJson.id}`;
+    try {
+      const infoRes = await fetch(
+        `${META_GRAPH}/${publishJson.id}?fields=permalink&access_token=${encodeURIComponent(
+          channel.accessToken
+        )}`
+      );
+      if (infoRes.ok) {
+        const infoJson = (await infoRes.json()) as { permalink?: string };
+        if (infoJson.permalink) permalink = infoJson.permalink;
+      }
+    } catch {
+      // Fall back to default Instagram URL if permalink lookup fails
+    }
+
     return {
       platformPostId: publishJson.id,
-      platformPostUrl: `https://instagram.com/p/${publishJson.id}`,
+      platformPostUrl: permalink,
       rawResponse: publishJson as unknown as Record<string, unknown>,
     };
   },

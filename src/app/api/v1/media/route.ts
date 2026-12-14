@@ -76,9 +76,10 @@ export async function POST(request: NextRequest) {
       workspaceId: auth.ctx.workspaceId,
     });
 
+    const workspace = await store.getWorkspaceById(auth.ctx.workspaceId);
     const asset = await store.addMediaAsset({
       workspaceId: auth.ctx.workspaceId,
-      uploadedBy: `api_key:${auth.ctx.apiKey.id}`,
+      uploadedBy: workspace?.ownerId || auth.ctx.apiKey.id,
       filename: file.name,
       url,
       mimeType: file.type,
@@ -115,9 +116,10 @@ export async function POST(request: NextRequest) {
     d.mime_type ||
     (/\.(mp4|mov|webm)(\?|$)/i.test(d.url) ? "video/mp4" : "image/jpeg");
 
+  const workspace = await store.getWorkspaceById(auth.ctx.workspaceId);
   const asset = await store.addMediaAsset({
     workspaceId: auth.ctx.workspaceId,
-    uploadedBy: `api_key:${auth.ctx.apiKey.id}`,
+    uploadedBy: workspace?.ownerId || auth.ctx.apiKey.id,
     filename,
     url: d.url,
     mimeType: inferredMime,
