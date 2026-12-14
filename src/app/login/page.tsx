@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Sparkles, ArrowRight, KeyRound } from "lucide-react";
+import { Sparkles, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -84,12 +84,6 @@ function LoginContent() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     submitLogin(email, password);
-  };
-
-  const handleDemoLogin = () => {
-    setEmail("demo@vibesocial.dev");
-    setPassword("Demo1234!");
-    submitLogin("demo@vibesocial.dev", "Demo1234!");
   };
 
   const handleGoogleLogin = () => {
@@ -182,22 +176,6 @@ function LoginContent() {
               <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
-
-          <div className="mt-5 border-t pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onClick={handleDemoLogin}
-              disabled={loading}
-            >
-              <KeyRound className="h-4 w-4 text-primary" />
-              1-Click Demo Login (demo@vibesocial.dev)
-            </Button>
-            <p className="mt-2 text-center text-[11px] text-muted-foreground">
-              Pre-seeded with 5 channels, scheduled posts, queue slots & mock webhook.
-            </p>
-          </div>
         </div>
 
         <p className="text-center text-sm text-muted-foreground">

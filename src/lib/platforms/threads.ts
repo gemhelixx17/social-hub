@@ -1,4 +1,3 @@
-import { getAppBaseUrl, isMockMode } from "@/lib/utils";
 import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
@@ -20,8 +19,8 @@ export const threadsAdapter: PlatformAdapter = {
   config: PLATFORM_LIMITS.threads,
 
   getAuthUrl({ state, redirectUri }) {
-    if (isMockMode() || !process.env.THREADS_APP_ID) {
-      return `${getAppBaseUrl()}/oauth/mock?platform=threads&state=${encodeURIComponent(state)}`;
+    if (!process.env.THREADS_APP_ID) {
+      throw new Error("THREADS_APP_ID belum dikonfigurasi di .env.");
     }
     const params = new URLSearchParams({
       client_id: process.env.THREADS_APP_ID,
@@ -34,28 +33,6 @@ export const threadsAdapter: PlatformAdapter = {
   },
 
   async connect(params: ConnectParams): Promise<ConnectedAccountProfile[]> {
-    if (isMockMode()) {
-      const username = (params.mockInput?.username || "studio.threads").replace(/^@/, "");
-      const displayName = params.mockInput?.displayName || "Studio Threads";
-      const id = `th_user_${Date.now().toString().slice(-8)}`;
-      return [
-        {
-          platform: "threads",
-          platformUserId: id,
-          username,
-          displayName,
-          profilePictureUrl: null,
-          accessToken: `mock_threads_token_${Date.now()}`,
-          refreshToken: `mock_threads_refresh_${Date.now()}`,
-          expiresInSeconds: 60 * 60 * 24 * 60,
-          metadata: {
-            accountType: params.mockInput?.accountType || "creator",
-            scheduleSlots: { days: [1, 2, 3, 4, 5], times: ["09:00", "13:00", "19:00"] },
-          },
-        },
-      ];
-    }
-
     const tokenRes = await fetch(`${THREADS_GRAPH}/oauth/access_token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -103,14 +80,6 @@ export const threadsAdapter: PlatformAdapter = {
   },
 
   async refreshToken(refreshToken: string): Promise<TokenRefreshResult> {
-    if (isMockMode()) {
-      return {
-        accessToken: `mock_threads_refreshed_${Date.now()}`,
-        refreshToken: refreshToken || `mock_threads_refresh_${Date.now()}`,
-        expiresInSeconds: 60 * 60 * 24 * 60,
-      };
-    }
-
     const url = new URL(`${THREADS_GRAPH}/refresh_access_token`);
     url.searchParams.set("grant_type", "th_refresh_token");
     url.searchParams.set("access_token", refreshToken);
@@ -143,28 +112,6 @@ export const threadsAdapter: PlatformAdapter = {
       payload.platformOptions
     );
     const chainItems = effectiveType === "thread_chain" ? opts?.thread_items || [] : [];
-
-    if (isMockMode()) {
-      if (payload.caption.includes("[FAIL]")) {
-        throw new Error("Simulated Threads API error (triggered by [FAIL]).");
-      }
-      const id = `th_post_${Date.now()}`;
-      return {
-        platformPostId: id,
-        platformPostUrl: `https://threads.net/@${channel.username}/post/${id}`,
-        rawResponse: {
-          id,
-          mock: true,
-          contentType: effectiveType,
-          mediaCount: payload.mediaUrls.length,
-          platformDetails: {
-            replyControl: opts?.reply_control ?? "everyone",
-            topicTag: opts?.topic_tag ?? null,
-            threadChainCount: chainItems.length + 1,
-          },
-        },
-      };
-    }
 
     const firstMedia = payload.mediaUrls[0];
     const containerParams: Record<string, string> = {
@@ -213,14 +160,6 @@ export const threadsAdapter: PlatformAdapter = {
   },
 
   async getPost(channel: DecryptedChannel, platformPostId: string): Promise<PlatformPostInfo> {
-    if (isMockMode()) {
-      return {
-        platformPostId,
-        url: `https://threads.net/@${channel.username}/post/${platformPostId}`,
-        status: "published",
-        rawResponse: { id: platformPostId, mock: true },
-      };
-    }
     const res = await fetch(
       `${THREADS_GRAPH}/${platformPostId}?fields=id,permalink&access_token=${encodeURIComponent(
         channel.accessToken
@@ -240,13 +179,6 @@ export const threadsAdapter: PlatformAdapter = {
     platformPostId: string,
     text: string
   ): Promise<PlatformCommentResult> {
-    if (isMockMode()) {
-      const id = `th_reply_${Date.now()}`;
-      return {
-        platformCommentId: id,
-        rawResponse: { id, replyTo: platformPostId, text, mock: true },
-      };
-    }
     const createRes = await fetch(`${THREADS_GRAPH}/${channel.platformUserId}/threads`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -277,7 +209,7 @@ export const threadsAdapter: PlatformAdapter = {
     channel: DecryptedChannel,
     platformPostId?: string
   ): Promise<PlatformCommentItem[]> {
-    if (isMockMode() || !platformPostId) return [];
+    if (!platformPostId) return [];
     const res = await fetch(
       `${THREADS_GRAPH}/${platformPostId}/replies?fields=id,username,text,timestamp&access_token=${encodeURIComponent(
         channel.accessToken

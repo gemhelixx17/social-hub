@@ -500,24 +500,3 @@ export interface PostWithRelations extends PostRecord {
     }
   >;
 }
-
-export interface MockDatabase {
-  users: UserRecord[];
-  workspaces: WorkspaceRecord[];
-  workspaceMembers: WorkspaceMemberRecord[];
-  channels: ChannelRecord[];
-  posts: PostRecord[];
-  postChannels: PostChannelRecord[];
-  publishLogs: PublishLogRecord[];
-  apiKeys: ApiKeyRecord[];
-  apiKeyUsageLogs: ApiKeyUsageLogRecord[];
-  webhooks: WebhookRecord[];
-  webhookDeliveries: WebhookDeliveryRecord[];
-  inboundWebhooks: InboundWebhookRecord[];
-  comments: CommentRecord[];
-  messages: MessageRecord[];
-  postMetrics: PostMetricRecord[];
-  channelMetrics: ChannelMetricRecord[];
-  mediaAssets: MediaAssetRecord[];
-  passwordResetTokens?: PasswordResetTokenRecord[];
-}

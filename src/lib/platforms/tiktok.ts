@@ -1,4 +1,3 @@
-import { getAppBaseUrl, isMockMode } from "@/lib/utils";
 import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
@@ -20,8 +19,8 @@ export const tiktokAdapter: PlatformAdapter = {
   config: PLATFORM_LIMITS.tiktok,
 
   getAuthUrl({ state, redirectUri }) {
-    if (isMockMode() || !process.env.TIKTOK_CLIENT_KEY) {
-      return `${getAppBaseUrl()}/oauth/mock?platform=tiktok&state=${encodeURIComponent(state)}`;
+    if (!process.env.TIKTOK_CLIENT_KEY) {
+      throw new Error("TIKTOK_CLIENT_KEY belum dikonfigurasi di .env.");
     }
     const params = new URLSearchParams({
       client_key: process.env.TIKTOK_CLIENT_KEY,
@@ -34,28 +33,6 @@ export const tiktokAdapter: PlatformAdapter = {
   },
 
   async connect(params: ConnectParams): Promise<ConnectedAccountProfile[]> {
-    if (isMockMode()) {
-      const username = (params.mockInput?.username || "studio.tiktok").replace(/^@/, "");
-      const displayName = params.mockInput?.displayName || "Studio TikTok";
-      const id = `tt_biz_${Date.now().toString().slice(-8)}`;
-      return [
-        {
-          platform: "tiktok",
-          platformUserId: id,
-          username,
-          displayName,
-          profilePictureUrl: null,
-          accessToken: `mock_tiktok_token_${Date.now()}`,
-          refreshToken: `mock_tiktok_refresh_${Date.now()}`,
-          expiresInSeconds: 86400,
-          metadata: {
-            accountType: params.mockInput?.accountType || "business",
-            scheduleSlots: { days: [1, 2, 3, 4, 5], times: ["09:00", "13:00", "19:00"] },
-          },
-        },
-      ];
-    }
-
     const tokenRes = await fetch(`${TIKTOK_API}/oauth/token/`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -110,14 +87,6 @@ export const tiktokAdapter: PlatformAdapter = {
   },
 
   async refreshToken(refreshToken: string): Promise<TokenRefreshResult> {
-    if (isMockMode()) {
-      return {
-        accessToken: `mock_tiktok_refreshed_${Date.now()}`,
-        refreshToken: refreshToken || `mock_tiktok_refresh_${Date.now()}`,
-        expiresInSeconds: 86400,
-      };
-    }
-
     const res = await fetch(`${TIKTOK_API}/oauth/token/`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -163,29 +132,6 @@ export const tiktokAdapter: PlatformAdapter = {
       payload.contentType,
       payload.platformOptions
     );
-
-    if (isMockMode()) {
-      if (payload.caption.includes("[FAIL]")) {
-        throw new Error("Simulated TikTok Content Posting API error (triggered by [FAIL]).");
-      }
-      const id = `tt_${effectiveType}_${Date.now()}`;
-      return {
-        platformPostId: id,
-        platformPostUrl: `https://tiktok.com/@${channel.username}/video/${id}`,
-        rawResponse: {
-          publish_id: id,
-          mock: true,
-          contentType: effectiveType,
-          privacy_level: opts?.privacy_level ?? "PUBLIC_TO_EVERYONE",
-          platformDetails: {
-            disableComment: opts?.disable_comment ?? false,
-            disableDuet: opts?.disable_duet ?? false,
-            disableStitch: opts?.disable_stitch ?? false,
-            isAigc: opts?.is_aigc ?? false,
-          },
-        },
-      };
-    }
 
     const video = payload.mediaUrls.find((m) => m.type === "video");
     const images = payload.mediaUrls.filter((m) => m.type === "image");
@@ -240,22 +186,15 @@ export const tiktokAdapter: PlatformAdapter = {
       platformPostId,
       url: `https://tiktok.com/@${channel.username}/video/${platformPostId}`,
       status: "published",
-      rawResponse: { publish_id: platformPostId, mock: isMockMode() },
+      rawResponse: { publish_id: platformPostId },
     };
   },
 
   async comment(
     _channel: DecryptedChannel,
-    platformPostId: string,
-    text: string
+    _platformPostId: string,
+    _text: string
   ): Promise<PlatformCommentResult> {
-    if (isMockMode()) {
-      const id = `tt_cmt_${Date.now()}`;
-      return {
-        platformCommentId: id,
-        rawResponse: { id, videoId: platformPostId, text, mock: true },
-      };
-    }
     throw new Error(
       "TikTok official Content Posting API does not currently allow third-party automated comment creation."
     );

@@ -21,7 +21,16 @@ export async function GET(
   const state = crypto.randomBytes(16).toString("hex");
   const mode = request.nextUrl.searchParams.get("mode") || undefined;
   const redirectUri = `${getAppBaseUrl()}/api/oauth/${platform}/callback`;
-  const authUrl = adapter.getAuthUrl({ state, redirectUri, mode });
+
+  let authUrl: string;
+  try {
+    authUrl = adapter.getAuthUrl({ state, redirectUri, mode });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "OAuth credentials not configured";
+    return NextResponse.redirect(
+      `${getAppBaseUrl()}/channels?error=${encodeURIComponent(msg)}`
+    );
+  }
 
   const response = NextResponse.redirect(authUrl);
   response.cookies.set(`vsb_oauth_state_${platform}`, state, {

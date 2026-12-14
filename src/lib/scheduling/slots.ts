@@ -1,5 +1,9 @@
 import type { ChannelRecord, PostWithRelations, WeeklyScheduleSlot } from "@/lib/db/types";
-import { DEFAULT_SCHEDULE_SLOTS } from "@/lib/db/seed-data";
+
+export const DEFAULT_SCHEDULE_SLOTS: WeeklyScheduleSlot = {
+  days: [1, 2, 3, 4, 5],
+  times: ["09:00", "13:00", "19:00"],
+};
 
 function getZonedDateParts(date: Date, timeZone: string): {
   year: number;

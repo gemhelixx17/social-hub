@@ -2,7 +2,6 @@ import { store } from "@/lib/db/store";
 import type { AiProviderType, Platform, WorkspaceAiConfig } from "@/lib/db/types";
 import { PLATFORM_LIMITS } from "@/lib/platforms/constraints";
 import { decryptSecret } from "@/lib/security/crypto";
-import { isMockMode } from "@/lib/utils";
 
 export type AiTone = "casual" | "professional" | "witty" | "concise";
 
@@ -491,16 +490,7 @@ export async function generateAiCaptions(
     };
   }
 
-  // Secondary check: if user switched provider in UI without key, check if the other provider has a key? No, explicit error is much clearer than silently using wrong provider.
-  if (!isMockMode()) {
-    throw new Error(
-      "AI Writer belum dikonfigurasi. Buka Settings → AI Writer (atau isi GEMINI_API_KEY / OPENAI_* di .env) terlebih dahulu."
-    );
-  }
-
-  return {
-    provider: "studio-mock",
-    model: "studio-mock",
-    variants: buildMockVariants(req),
-  };
+  throw new Error(
+    "AI Writer belum dikonfigurasi. Buka Settings → AI Writer (atau isi GEMINI_API_KEY / OPENAI_* di .env) terlebih dahulu."
+  );
 }

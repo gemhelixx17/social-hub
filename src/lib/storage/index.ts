@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
-import { getAppBaseUrl, isMockMode } from "@/lib/utils";
+import { getAppBaseUrl } from "@/lib/utils";
 
 const IMAGE_MIMES = new Set(["image/jpeg", "image/pjpeg", "image/jfif", "image/png", "image/webp"]);
 const VIDEO_MIMES = new Set(["video/mp4", "video/quicktime"]);
@@ -160,9 +160,7 @@ export async function saveUploadedMedia(params: {
       : params.buffer;
   const uploadMime = normalizedMime.includes("jfif") ? "image/jpeg" : params.mimeType;
   const cfg = resolveS3Config();
-  const hasS3 =
-    !isMockMode() &&
-    Boolean(cfg.bucket && cfg.accessKeyId && cfg.secretAccessKey);
+  const hasS3 = Boolean(cfg.bucket && cfg.accessKeyId && cfg.secretAccessKey);
 
   if (hasS3) {
     const client = new S3Client({

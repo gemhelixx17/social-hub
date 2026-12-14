@@ -49,13 +49,6 @@ export interface ConnectParams {
   code?: string;
   redirectUri: string;
   mode?: string;
-  mockInput?: {
-    username: string;
-    displayName: string;
-    accountType?: ChannelMetadata["accountType"];
-    linkedFacebookPageId?: string;
-    linkedFacebookPageName?: string;
-  };
 }
 
 export interface ConnectedAccountProfile {

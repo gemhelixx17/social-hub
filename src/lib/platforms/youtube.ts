@@ -1,4 +1,3 @@
-import { getAppBaseUrl, isMockMode } from "@/lib/utils";
 import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
@@ -21,8 +20,8 @@ export const youtubeAdapter: PlatformAdapter = {
   config: PLATFORM_LIMITS.youtube,
 
   getAuthUrl({ state, redirectUri }) {
-    if (isMockMode() || !process.env.GOOGLE_CLIENT_ID) {
-      return `${getAppBaseUrl()}/oauth/mock?platform=youtube&state=${encodeURIComponent(state)}`;
+    if (!process.env.GOOGLE_CLIENT_ID) {
+      throw new Error("GOOGLE_CLIENT_ID belum dikonfigurasi di .env.");
     }
     const params = new URLSearchParams({
       client_id: process.env.GOOGLE_CLIENT_ID,
@@ -38,28 +37,6 @@ export const youtubeAdapter: PlatformAdapter = {
   },
 
   async connect(params: ConnectParams): Promise<ConnectedAccountProfile[]> {
-    if (isMockMode()) {
-      const username = (params.mockInput?.username || "StudioTV").replace(/^@/, "");
-      const displayName = params.mockInput?.displayName || "Studio YouTube";
-      const channelId = `UC_mock_${Date.now().toString().slice(-8)}`;
-      return [
-        {
-          platform: "youtube",
-          platformUserId: channelId,
-          username,
-          displayName,
-          profilePictureUrl: null,
-          accessToken: `mock_yt_token_${Date.now()}`,
-          refreshToken: `mock_yt_refresh_${Date.now()}`,
-          expiresInSeconds: 3600,
-          metadata: {
-            accountType: "channel",
-            scheduleSlots: { days: [1, 3, 5], times: ["13:00", "19:00"] },
-          },
-        },
-      ];
-    }
-
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -116,14 +93,6 @@ export const youtubeAdapter: PlatformAdapter = {
   },
 
   async refreshToken(refreshToken: string): Promise<TokenRefreshResult> {
-    if (isMockMode()) {
-      return {
-        accessToken: `mock_yt_refreshed_${Date.now()}`,
-        refreshToken: refreshToken || `mock_yt_refresh_${Date.now()}`,
-        expiresInSeconds: 3600,
-      };
-    }
-
     const res = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -166,33 +135,6 @@ export const youtubeAdapter: PlatformAdapter = {
       payload.title?.trim() ||
       payload.caption.split("\n")[0]?.slice(0, 95) ||
       "New Video";
-
-    if (isMockMode()) {
-      if (payload.caption.includes("[FAIL]")) {
-        throw new Error("Simulated YouTube Data API v3 upload error (triggered by [FAIL]).");
-      }
-      const videoId = `yt_${Date.now().toString(36)}`;
-      const isShort = effectiveType === "shorts";
-      return {
-        platformPostId: videoId,
-        platformPostUrl: isShort
-          ? `https://youtube.com/shorts/${videoId}`
-          : `https://youtube.com/watch?v=${videoId}`,
-        rawResponse: {
-          id: videoId,
-          mock: true,
-          uploadProtocol: "resumable",
-          contentType: effectiveType,
-          platformDetails: {
-            title: isShort && !title.includes("#Shorts") ? `${title} #Shorts` : title,
-            privacyStatus: opts?.privacy_status ?? "public",
-            tags: opts?.tags ?? [],
-            madeForKids: opts?.made_for_kids ?? false,
-            thumbnailUrl: opts?.thumbnail_url ?? null,
-          },
-        },
-      };
-    }
 
     const videoMedia = payload.mediaUrls.find((m) => m.type === "video");
     if (!videoMedia) {
@@ -258,14 +200,6 @@ export const youtubeAdapter: PlatformAdapter = {
   },
 
   async getPost(_channel: DecryptedChannel, platformPostId: string): Promise<PlatformPostInfo> {
-    if (isMockMode()) {
-      return {
-        platformPostId,
-        url: `https://youtube.com/watch?v=${platformPostId}`,
-        status: "published",
-        rawResponse: { id: platformPostId, mock: true },
-      };
-    }
     const res = await fetch(`${YT_API}/videos?part=status&id=${encodeURIComponent(platformPostId)}`);
     const json = (await res.json()) as Record<string, unknown>;
     return {
@@ -281,13 +215,6 @@ export const youtubeAdapter: PlatformAdapter = {
     platformPostId: string,
     text: string
   ): Promise<PlatformCommentResult> {
-    if (isMockMode()) {
-      const id = `yt_cmt_${Date.now()}`;
-      return {
-        platformCommentId: id,
-        rawResponse: { id, videoId: platformPostId, text, mock: true },
-      };
-    }
     const res = await fetch(`${YT_API}/commentThreads?part=snippet`, {
       method: "POST",
       headers: {
@@ -314,7 +241,7 @@ export const youtubeAdapter: PlatformAdapter = {
     channel: DecryptedChannel,
     platformPostId?: string
   ): Promise<PlatformCommentItem[]> {
-    if (isMockMode() || !platformPostId) return [];
+    if (!platformPostId) return [];
     const res = await fetch(
       `${YT_API}/commentThreads?part=snippet&videoId=${encodeURIComponent(platformPostId)}`,
       { headers: { Authorization: `Bearer ${channel.accessToken}` } }

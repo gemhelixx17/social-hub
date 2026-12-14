@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import { stripJpegApp11Segments } from "@/lib/storage";
-import { getAppBaseUrl, isMockMode } from "@/lib/utils";
 import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
@@ -163,8 +162,8 @@ export const facebookAdapter: PlatformAdapter = {
   config: PLATFORM_LIMITS.facebook,
 
   getAuthUrl({ state, redirectUri }) {
-    if (isMockMode() || !process.env.META_APP_ID) {
-      return `${getAppBaseUrl()}/oauth/mock?platform=facebook&state=${encodeURIComponent(state)}`;
+    if (!process.env.META_APP_ID) {
+      throw new Error("META_APP_ID belum dikonfigurasi di .env.");
     }
     const params = new URLSearchParams({
       client_id: process.env.META_APP_ID,
@@ -178,29 +177,6 @@ export const facebookAdapter: PlatformAdapter = {
   },
 
   async connect(params: ConnectParams): Promise<ConnectedAccountProfile[]> {
-    if (isMockMode()) {
-      const username = (params.mockInput?.username || "studio.page").replace(/^@/, "");
-      const displayName = params.mockInput?.displayName || "Studio Facebook Page";
-      const pageId = `fb_page_${Date.now().toString().slice(-8)}`;
-      return [
-        {
-          platform: "facebook",
-          platformUserId: pageId,
-          username,
-          displayName,
-          profilePictureUrl: null,
-          accessToken: `mock_fb_page_token_${Date.now()}`,
-          refreshToken: `mock_fb_refresh_${Date.now()}`,
-          expiresInSeconds: 60 * 60 * 24 * 60,
-          metadata: {
-            accountType: "page",
-            pageId,
-            scheduleSlots: { days: [1, 2, 3, 4, 5], times: ["09:00", "13:00", "19:00"] },
-          },
-        },
-      ];
-    }
-
     const tokenUrl = new URL(`${META_GRAPH}/oauth/access_token`);
     tokenUrl.searchParams.set("client_id", process.env.META_APP_ID || "");
     tokenUrl.searchParams.set("client_secret", process.env.META_APP_SECRET || "");
@@ -251,14 +227,6 @@ export const facebookAdapter: PlatformAdapter = {
   },
 
   async refreshToken(refreshToken: string): Promise<TokenRefreshResult> {
-    if (isMockMode()) {
-      return {
-        accessToken: `mock_fb_refreshed_${Date.now()}`,
-        refreshToken: refreshToken || `mock_fb_refresh_${Date.now()}`,
-        expiresInSeconds: 60 * 60 * 24 * 60,
-      };
-    }
-
     const url = new URL(`${META_GRAPH}/oauth/access_token`);
     url.searchParams.set("grant_type", "fb_exchange_token");
     url.searchParams.set("client_id", process.env.META_APP_ID || "");
@@ -293,28 +261,6 @@ export const facebookAdapter: PlatformAdapter = {
       payload.contentType,
       payload.platformOptions
     );
-
-    if (isMockMode()) {
-      if (payload.caption.includes("[FAIL]")) {
-        throw new Error("Simulated Meta Graph API error (triggered by [FAIL] marker).");
-      }
-      const postId = `${channel.platformUserId}_${Date.now()}`;
-      return {
-        platformPostId: postId,
-        platformPostUrl: `https://facebook.com/${channel.username}/posts/${postId}`,
-        rawResponse: {
-          id: postId,
-          mock: true,
-          contentType: effectiveType,
-          mediaCount: payload.mediaUrls.length,
-          platformDetails: {
-            linkUrl: opts?.link_url ?? null,
-            callToAction: opts?.call_to_action ?? null,
-            published: opts?.published ?? true,
-          },
-        },
-      };
-    }
 
     const pageId = channel.metadata.pageId || channel.platformUserId;
     const images = payload.mediaUrls.filter((m) => m.type === "image");
@@ -445,14 +391,6 @@ export const facebookAdapter: PlatformAdapter = {
   },
 
   async getPost(channel: DecryptedChannel, platformPostId: string): Promise<PlatformPostInfo> {
-    if (isMockMode()) {
-      return {
-        platformPostId,
-        url: `https://facebook.com/${channel.username}/posts/${platformPostId}`,
-        status: "published",
-        rawResponse: { id: platformPostId, mock: true },
-      };
-    }
     const res = await fetch(
       `${META_GRAPH}/${platformPostId}?fields=id,permalink_url&access_token=${encodeURIComponent(
         channel.accessToken
@@ -475,13 +413,6 @@ export const facebookAdapter: PlatformAdapter = {
     platformPostId: string,
     text: string
   ): Promise<PlatformCommentResult> {
-    if (isMockMode()) {
-      const commentId = `fb_cmt_${Date.now()}`;
-      return {
-        platformCommentId: commentId,
-        rawResponse: { id: commentId, postId: platformPostId, message: text, mock: true },
-      };
-    }
     const res = await fetch(`${META_GRAPH}/${platformPostId}/comments`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -498,7 +429,7 @@ export const facebookAdapter: PlatformAdapter = {
     channel: DecryptedChannel,
     platformPostId?: string
   ): Promise<PlatformCommentItem[]> {
-    if (isMockMode() || !platformPostId) {
+    if (!platformPostId) {
       return [];
     }
     const res = await fetch(

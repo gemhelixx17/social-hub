@@ -39,7 +39,6 @@ interface AppShellProps {
     id: string;
     name: string;
   };
-  mockMode?: boolean;
 }
 
 const PRIMARY_NAV = [
@@ -64,7 +63,7 @@ const DEVELOPER_NAV = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
-export function AppShell({ children, user, workspace, mockMode = true }: AppShellProps) {
+export function AppShell({ children, user, workspace }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -240,11 +239,6 @@ export function AppShell({ children, user, workspace, mockMode = true }: AppShel
               </span>
             </div>
           </Link>
-          {mockMode && (
-            <Badge variant="warning" className="text-[10px]">
-              MOCK
-            </Badge>
-          )}
         </div>
         <NavLinks />
       </aside>
@@ -284,7 +278,7 @@ export function AppShell({ children, user, workspace, mockMode = true }: AppShel
             Menu
           </button>
           <span className="text-sm font-bold">Sosmed Hub</span>
-          {mockMode ? <Badge variant="warning">MOCK</Badge> : <span />}
+          <span />
         </header>
         <main className="flex-1 p-4 sm:p-6 lg:p-8">
           <div className="mx-auto max-w-7xl">{children}</div>

@@ -1,4 +1,3 @@
-import { getAppBaseUrl, isMockMode } from "@/lib/utils";
 import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
   ConnectParams,
@@ -103,9 +102,6 @@ export const instagramAdapter: PlatformAdapter = {
   config: PLATFORM_LIMITS.instagram,
 
   getAuthUrl({ state, redirectUri, mode }) {
-    if (isMockMode() || (!process.env.INSTAGRAM_APP_ID && !process.env.META_APP_ID)) {
-      return `${getAppBaseUrl()}/oauth/mock?platform=instagram&state=${encodeURIComponent(state)}`;
-    }
     if (shouldUseDirectInstagramOAuth(mode) && process.env.INSTAGRAM_APP_ID) {
       const params = new URLSearchParams({
         enable_fb_login: "0",
@@ -119,8 +115,11 @@ export const instagramAdapter: PlatformAdapter = {
       });
       return `https://www.instagram.com/oauth/authorize?${params.toString()}`;
     }
+    if (!process.env.META_APP_ID) {
+      throw new Error("INSTAGRAM_APP_ID atau META_APP_ID belum dikonfigurasi di .env.");
+    }
     const params = new URLSearchParams({
-      client_id: process.env.META_APP_ID || "",
+      client_id: process.env.META_APP_ID,
       redirect_uri: redirectUri,
       state,
       scope:
@@ -131,37 +130,6 @@ export const instagramAdapter: PlatformAdapter = {
   },
 
   async connect(params: ConnectParams): Promise<ConnectedAccountProfile[]> {
-    if (isMockMode()) {
-      const username = (params.mockInput?.username || "studio.ig").replace(/^@/, "");
-      const displayName = params.mockInput?.displayName || "Studio Instagram";
-      const igId = `ig_biz_${Date.now().toString().slice(-8)}`;
-      const isLinked = Boolean(params.mockInput?.linkedFacebookPageId);
-      return [
-        {
-          platform: "instagram",
-          platformUserId: igId,
-          username,
-          displayName,
-          profilePictureUrl: null,
-          accessToken: `mock_ig_token_${Date.now()}`,
-          refreshToken: `mock_ig_refresh_${Date.now()}`,
-          expiresInSeconds: 60 * 60 * 24 * 60,
-          metadata: {
-            accountType: params.mockInput?.accountType || "business",
-            oauthProvider: isLinked ? "facebook_page" : "instagram_direct",
-            igBusinessAccountId: igId,
-            ...(params.mockInput?.linkedFacebookPageId
-              ? { linkedFacebookPageId: params.mockInput.linkedFacebookPageId }
-              : {}),
-            ...(params.mockInput?.linkedFacebookPageName
-              ? { linkedFacebookPageName: params.mockInput.linkedFacebookPageName }
-              : {}),
-            scheduleSlots: { days: [1, 2, 3, 4, 5], times: ["09:00", "13:00", "19:00"] },
-          },
-        },
-      ];
-    }
-
     const cleanCode = (params.code || "").replace(/#_$/, "");
 
     if (shouldUseDirectInstagramOAuth(params.mode)) {
@@ -329,14 +297,6 @@ export const instagramAdapter: PlatformAdapter = {
   },
 
   async refreshToken(refreshToken: string): Promise<TokenRefreshResult> {
-    if (isMockMode()) {
-      return {
-        accessToken: `mock_ig_refreshed_${Date.now()}`,
-        refreshToken: refreshToken || `mock_ig_refresh_${Date.now()}`,
-        expiresInSeconds: 60 * 60 * 24 * 60,
-      };
-    }
-
     if (
       refreshToken.startsWith("IG") ||
       (!process.env.META_APP_ID && Boolean(process.env.INSTAGRAM_APP_ID))
@@ -400,32 +360,6 @@ export const instagramAdapter: PlatformAdapter = {
       payload.contentType,
       payload.platformOptions
     );
-
-    if (isMockMode()) {
-      if (payload.caption.includes("[FAIL]")) {
-        throw new Error("Simulated Instagram Graph API publish error (triggered by [FAIL]).");
-      }
-      const id = `ig_media_${Date.now()}`;
-      return {
-        platformPostId: id,
-        platformPostUrl:
-          effectiveType === "reels"
-            ? `https://instagram.com/reel/${id}`
-            : `https://instagram.com/p/${id}`,
-        rawResponse: {
-          id,
-          mock: true,
-          contentType: effectiveType,
-          linkedPageId: channel.metadata.linkedFacebookPageId,
-          platformDetails: {
-            shareToFeed: opts?.share_to_feed ?? true,
-            coverUrl: opts?.cover_url ?? null,
-            collaborators: opts?.collaborators ?? [],
-            altText: opts?.alt_text ?? null,
-          },
-        },
-      };
-    }
 
     const direct = isDirectInstagramChannel(channel);
     const graphBase = direct ? IG_GRAPH : META_GRAPH;
@@ -528,14 +462,6 @@ export const instagramAdapter: PlatformAdapter = {
   },
 
   async getPost(channel: DecryptedChannel, platformPostId: string): Promise<PlatformPostInfo> {
-    if (isMockMode()) {
-      return {
-        platformPostId,
-        url: `https://instagram.com/p/${platformPostId}`,
-        status: "published",
-        rawResponse: { id: platformPostId, mock: true },
-      };
-    }
     const graphBase = isDirectInstagramChannel(channel) ? IG_GRAPH : META_GRAPH;
     const res = await fetch(
       `${graphBase}/${platformPostId}?fields=id,permalink&access_token=${encodeURIComponent(
@@ -559,13 +485,6 @@ export const instagramAdapter: PlatformAdapter = {
     platformPostId: string,
     text: string
   ): Promise<PlatformCommentResult> {
-    if (isMockMode()) {
-      const commentId = `ig_cmt_${Date.now()}`;
-      return {
-        platformCommentId: commentId,
-        rawResponse: { id: commentId, mediaId: platformPostId, text, mock: true },
-      };
-    }
     const graphBase = isDirectInstagramChannel(channel) ? IG_GRAPH : META_GRAPH;
     const res = await fetch(`${graphBase}/${platformPostId}/comments`, {
       method: "POST",
@@ -583,7 +502,7 @@ export const instagramAdapter: PlatformAdapter = {
     channel: DecryptedChannel,
     platformPostId?: string
   ): Promise<PlatformCommentItem[]> {
-    if (isMockMode() || !platformPostId) {
+    if (!platformPostId) {
       return [];
     }
     const graphBase = isDirectInstagramChannel(channel) ? IG_GRAPH : META_GRAPH;

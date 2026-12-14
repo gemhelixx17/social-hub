@@ -11,7 +11,6 @@ const PROTECTED_PREFIXES = [
   "/inbox",
   "/analytics",
   "/media",
-  "/oauth/mock",
 ];
 
 export async function middleware(request: NextRequest) {
@@ -53,6 +52,5 @@ export const config = {
     "/inbox/:path*",
     "/analytics/:path*",
     "/media/:path*",
-    "/oauth/mock/:path*",
   ],
 };

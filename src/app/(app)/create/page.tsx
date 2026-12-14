@@ -514,7 +514,7 @@ export default function CreatePostPage() {
                   rows={5}
                   value={caption}
                   onChange={(e) => setCaption(e.target.value)}
-                  placeholder="Write your main post caption here... (Tip: include [FAIL] in mock mode to test failure + retry)"
+                  placeholder="Write your main post caption here..."
                 />
               ) : (
                 <div className="space-y-1.5">

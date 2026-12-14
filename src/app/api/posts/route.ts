@@ -4,7 +4,7 @@ import { requireApiAuth } from "@/lib/auth/session";
 import { store } from "@/lib/db/store";
 import type { PostStatus } from "@/lib/db/types";
 import { resolveEffectiveContentType } from "@/lib/platforms/constraints";
-import { enqueuePostPublish, ensureMockSchedulerLoop } from "@/lib/queue/dispatcher";
+import { enqueuePostPublish } from "@/lib/queue/dispatcher";
 import { computeNextQueueSlot } from "@/lib/scheduling/slots";
 import { verifyCsrfOrigin } from "@/lib/security/csrf";
 import {
@@ -42,7 +42,6 @@ const createPostSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
-  ensureMockSchedulerLoop();
   const auth = await requireApiAuth(request);
   if ("errorResponse" in auth) return auth.errorResponse;
 

@@ -79,7 +79,6 @@ async function main() {
   const threadsReady = Boolean(process.env.THREADS_APP_ID && process.env.THREADS_APP_SECRET);
 
   console.log("[1/4] Environment & Secrets");
-  console.log(`  MOCK_MODE          : ${process.env.MOCK_MODE || "true"}`);
   console.log(`  NEXT_PUBLIC_APP_URL: ${process.env.NEXT_PUBLIC_APP_URL || "(unset)"}`);
   console.log(`  ENCRYPTION_KEY     : ${encValid ? "OK (64 hex chars)" : "INVALID (need 64 hex chars)"}`);
   console.log(`  JWT_SECRET         : ${jwtValid ? "OK" : "MISSING / TOO SHORT"}`);
@@ -313,7 +312,7 @@ async function main() {
   if (!pgOk || !redisOk || !s3Ok) {
     process.exit(1);
   }
-  console.log("\nAll 4/4 infrastructure checks passed! Ready for `MOCK_MODE=false`.");
+  console.log("\nAll 4/4 infrastructure checks passed! Ready for production.");
   process.exit(0);
 }
 
