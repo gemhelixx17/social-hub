@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "worker": "tsx src/worker/index.ts",
+    "worker": "tsx --env-file=.env src/worker/index.ts",
     "seed": "tsx prisma/seed.ts",
     "check:infra": "tsx scripts/check-infra.ts",
     "db:push:safe": "tsx scripts/check-infra.ts --push",
