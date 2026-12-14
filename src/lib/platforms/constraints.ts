@@ -24,10 +24,10 @@ export const PLATFORM_LIMITS: Record<Platform, PlatformLimitsConfig> = {
     maxVideoDurationSeconds: 90,
     supportsFirstComment: true,
     requiresBusinessOrCreator: true,
-    requiresLinkedFacebookPage: true,
+    requiresLinkedFacebookPage: false,
     supportsTokenRefresh: true,
     oauthNote:
-      "Instagram Business / Creator accounts must be linked to a connected Facebook Page via Meta Graph API.",
+      "Connect Instagram Business / Creator directly with Instagram Login (no Facebook Page needed), or via a linked Facebook Page.",
   },
   facebook: {
     platform: "facebook",

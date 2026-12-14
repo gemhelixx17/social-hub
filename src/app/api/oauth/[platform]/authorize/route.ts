@@ -19,8 +19,9 @@ export async function GET(
 
   const adapter = getPlatformAdapter(platform as Platform);
   const state = crypto.randomBytes(16).toString("hex");
+  const mode = request.nextUrl.searchParams.get("mode") || undefined;
   const redirectUri = `${getAppBaseUrl()}/api/oauth/${platform}/callback`;
-  const authUrl = adapter.getAuthUrl({ state, redirectUri });
+  const authUrl = adapter.getAuthUrl({ state, redirectUri, mode });
 
   const response = NextResponse.redirect(authUrl);
   response.cookies.set(`vsb_oauth_state_${platform}`, state, {
@@ -29,5 +30,15 @@ export async function GET(
     maxAge: 600,
     path: "/",
   });
+  if (mode) {
+    response.cookies.set(`vsb_oauth_mode_${platform}`, mode, {
+      httpOnly: true,
+      sameSite: "lax",
+      maxAge: 600,
+      path: "/",
+    });
+  } else {
+    response.cookies.delete(`vsb_oauth_mode_${platform}`);
+  }
   return response;
 }

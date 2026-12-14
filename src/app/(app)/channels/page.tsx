@@ -64,8 +64,16 @@ function ChannelsContent() {
 
   const hasFacebookPage = channels.some((c) => c.platform === "facebook");
 
-  const startOAuth = (platform: Platform) => {
-    window.location.href = `/api/oauth/${platform}/authorize`;
+  const startOAuth = (platform: Platform, mode?: "direct" | "facebook") => {
+    const qs = mode ? `?mode=${encodeURIComponent(mode)}` : "";
+    window.location.href = `/api/oauth/${platform}/authorize${qs}`;
+  };
+
+  const getReconnectMode = (ch: ChannelRecord): "direct" | "facebook" | undefined => {
+    if (ch.platform !== "instagram") return undefined;
+    return ch.metadata.oauthProvider === "facebook_page" || ch.metadata.linkedFacebookPageId
+      ? "facebook"
+      : "direct";
   };
 
   const handleRefreshToken = async (channelId: string) => {
@@ -177,10 +185,11 @@ function ChannelsContent() {
           <div className="flex items-center gap-2">
             <Info className="h-4 w-4 shrink-0 text-primary" />
             <span className="font-medium text-foreground">
-              Meta flow: Connect Facebook Page first, then link Instagram Business.
+              Instagram &amp; Threads dapat langsung connect dengan akunnya sendiri (tanpa perlu
+              Facebook Page).
             </span>
-            <Badge variant={hasFacebookPage ? "success" : "warning"}>
-              {hasFacebookPage ? "Facebook Page Ready" : "FB Page Needed"}
+            <Badge variant={hasFacebookPage ? "success" : "secondary"}>
+              {hasFacebookPage ? "FB Page Connected" : "Direct IG Ready"}
             </Badge>
           </div>
           <button
@@ -188,7 +197,7 @@ function ChannelsContent() {
             onClick={() => setShowMetaDetails((v) => !v)}
             className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
           >
-            {showMetaDetails ? "Hide details" : "How Meta linking works"}
+            {showMetaDetails ? "Hide details" : "How Meta & tester invites work"}
             {showMetaDetails ? (
               <ChevronUp className="h-3.5 w-3.5" />
             ) : (
@@ -198,9 +207,11 @@ function ChannelsContent() {
         </div>
         {showMetaDetails && (
           <p className="mt-2 border-t border-primary/15 pt-2 text-xs text-muted-foreground">
-            Meta&apos;s official Graph API discovers Instagram Business / Creator accounts through
-            the Facebook Page they are linked to in Meta Business Suite. Personal Instagram
-            accounts cannot publish via API.
+            Akun Instagram Professional (Creator / Business) dan Threads bisa login langsung tanpa
+            terkait Facebook Page. Selama Meta App masih mode Development, pastikan undangan penguji
+            sudah di-Accept di instagram.com/accounts/manage_access dan threads.net/settings/account.
+            Opsi login Instagram via Facebook Page juga tetap tersedia jika akun sudah tertaut ke
+            Page.
           </p>
         )}
       </div>
@@ -216,7 +227,6 @@ function ChannelsContent() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {SUPPORTED_PLATFORMS.map((platform) => {
             const cfg = PLATFORM_LIMITS[platform];
-            const igBlocked = platform === "instagram" && !hasFacebookPage;
             return (
               <div
                 key={platform}
@@ -226,15 +236,35 @@ function ChannelsContent() {
                   <PlatformBadge platform={platform} />
                   <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">{cfg.oauthNote}</p>
                 </div>
-                <Button
-                  size="sm"
-                  className="mt-4 w-full"
-                  variant={igBlocked ? "outline" : "default"}
-                  onClick={() => startOAuth(platform)}
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  {igBlocked ? "Connect FB Page First" : `Connect ${cfg.displayName}`}
-                </Button>
+                {platform === "instagram" ? (
+                  <div className="mt-4 flex flex-col gap-2">
+                    <Button
+                      size="sm"
+                      className="w-full"
+                      onClick={() => startOAuth("instagram", "direct")}
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Connect Instagram (Direct)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full"
+                      onClick={() => startOAuth("instagram", "facebook")}
+                    >
+                      Via Facebook Page
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    size="sm"
+                    className="mt-4 w-full"
+                    onClick={() => startOAuth(platform)}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    Connect {cfg.displayName}
+                  </Button>
+                )}
               </div>
             );
           })}
@@ -311,12 +341,17 @@ function ChannelsContent() {
                         <span>Queue: {slots.times.length} slots/day</span>
                         <span>·</span>
                         <span>Expires {formatDateTime(ch.tokenExpiresAt)}</span>
-                        {ch.metadata.linkedFacebookPageName && (
+                        {ch.metadata.linkedFacebookPageName ? (
                           <>
                             <span>·</span>
                             <span>via {ch.metadata.linkedFacebookPageName}</span>
                           </>
-                        )}
+                        ) : ch.platform === "instagram" ? (
+                          <>
+                            <span>·</span>
+                            <span>Direct IG Login</span>
+                          </>
+                        ) : null}
                       </div>
 
                       {isPersonalWarning && (
@@ -331,7 +366,7 @@ function ChannelsContent() {
                   {/* Single Primary Action + Clean Overflow Menu */}
                   <div className="flex shrink-0 items-center gap-2">
                     {needsAttention ? (
-                      <Button size="sm" onClick={() => startOAuth(ch.platform)}>
+                      <Button size="sm" onClick={() => startOAuth(ch.platform, getReconnectMode(ch))}>
                         Reconnect
                       </Button>
                     ) : (
@@ -361,7 +396,7 @@ function ChannelsContent() {
                         {
                           label: "Reconnect OAuth",
                           icon: <Link2 className="h-3.5 w-3.5" />,
-                          onClick: () => startOAuth(ch.platform),
+                          onClick: () => startOAuth(ch.platform, getReconnectMode(ch)),
                         },
                         {
                           label:

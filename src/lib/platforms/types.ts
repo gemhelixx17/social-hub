@@ -48,6 +48,7 @@ export interface DecryptedChannel extends ChannelRecord {
 export interface ConnectParams {
   code?: string;
   redirectUri: string;
+  mode?: string;
   mockInput?: {
     username: string;
     displayName: string;
@@ -113,7 +114,7 @@ export interface PlatformCommentItem {
 export interface PlatformAdapter {
   readonly platform: Platform;
   readonly config: PlatformLimitsConfig;
-  getAuthUrl(params: { state: string; redirectUri: string }): string;
+  getAuthUrl(params: { state: string; redirectUri: string; mode?: string }): string;
   connect(params: ConnectParams): Promise<ConnectedAccountProfile[]>;
   refreshToken(refreshToken: string): Promise<TokenRefreshResult>;
   validatePost(input: PlatformValidationInput, channel?: Pick<ChannelRecord, "id" | "platform" | "status" | "metadata">): ValidationIssue[];

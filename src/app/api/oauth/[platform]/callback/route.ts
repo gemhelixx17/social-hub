@@ -71,23 +71,36 @@ export async function GET(
 
   const code = request.nextUrl.searchParams.get("code");
   const error = request.nextUrl.searchParams.get("error");
+  const errorDesc =
+    request.nextUrl.searchParams.get("error_description") ||
+    request.nextUrl.searchParams.get("error_reason");
   if (error || !code) {
+    const fullErr = errorDesc
+      ? `${error || "oauth_error"}: ${errorDesc}`
+      : error || "oauth_cancelled";
     return NextResponse.redirect(
-      `${getAppBaseUrl()}/channels?error=${encodeURIComponent(error || "oauth_cancelled")}`
+      `${getAppBaseUrl()}/channels?error=${encodeURIComponent(fullErr)}`
     );
   }
+
+  const mode = request.cookies.get(`vsb_oauth_mode_${platform}`)?.value || undefined;
+  const cleanCode = code.replace(/#_$/, "");
 
   try {
     const adapter = getPlatformAdapter(platform as Platform);
     const redirectUri = `${getAppBaseUrl()}/api/oauth/${platform}/callback`;
-    const profiles = await adapter.connect({ code, redirectUri });
+    const profiles = await adapter.connect({ code: cleanCode, redirectUri, mode });
     await saveConnectedProfiles(auth.session.workspace.id, platform as Platform, profiles);
-    return NextResponse.redirect(`${getAppBaseUrl()}/channels?connected=${platform}`);
+    const response = NextResponse.redirect(`${getAppBaseUrl()}/channels?connected=${platform}`);
+    response.cookies.delete(`vsb_oauth_mode_${platform}`);
+    return response;
   } catch (err) {
     const msg = err instanceof Error ? err.message : "OAuth connection failed";
-    return NextResponse.redirect(
+    const response = NextResponse.redirect(
       `${getAppBaseUrl()}/channels?error=${encodeURIComponent(msg)}`
     );
+    response.cookies.delete(`vsb_oauth_mode_${platform}`);
+    return response;
   }
 }
 

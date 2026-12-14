@@ -235,6 +235,7 @@ export interface WeeklyScheduleSlot {
 
 export interface ChannelMetadata {
   accountType?: "business" | "creator" | "personal" | "page" | "channel";
+  oauthProvider?: "instagram_direct" | "facebook_page";
   linkedFacebookPageId?: string;
   linkedFacebookPageName?: string;
   pageId?: string;

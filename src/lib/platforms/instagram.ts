@@ -14,17 +14,44 @@ import type {
 } from "./types";
 
 const META_GRAPH = "https://graph.facebook.com/v21.0";
+const IG_GRAPH = "https://graph.instagram.com/v21.0";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function shouldUseDirectInstagramOAuth(mode?: string): boolean {
+  if (mode === "facebook") return false;
+  if (mode === "direct") return Boolean(process.env.INSTAGRAM_APP_ID);
+  return Boolean(process.env.INSTAGRAM_APP_ID);
+}
+
+function isDirectInstagramChannel(
+  channel: Pick<DecryptedChannel, "accessToken" | "metadata">
+): boolean {
+  return (
+    channel.metadata.oauthProvider === "instagram_direct" ||
+    channel.accessToken.startsWith("IG")
+  );
+}
+
+function mapIgAccountType(
+  raw?: string
+): "business" | "creator" | "personal" {
+  const upper = (raw || "").toUpperCase();
+  if (upper === "BUSINESS") return "business";
+  if (upper === "PERSONAL") return "personal";
+  if (upper === "MEDIA_CREATOR" || upper === "CREATOR") return "creator";
+  return "creator";
+}
+
 async function waitForInstagramContainerReady(
+  graphBase: string,
   creationId: string,
   accessToken: string
 ): Promise<void> {
   const maxAttempts = 30;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const res = await fetch(
-      `${META_GRAPH}/${creationId}?fields=status_code,status&access_token=${encodeURIComponent(
+      `${graphBase}/${creationId}?fields=status_code,status&access_token=${encodeURIComponent(
         accessToken
       )}`
     );
@@ -55,10 +82,11 @@ async function waitForInstagramContainerReady(
 }
 
 async function createInstagramContainer(
-  igUserId: string,
+  graphBase: string,
+  targetUserNode: string,
   body: Record<string, unknown>
 ): Promise<string> {
-  const res = await fetch(`${META_GRAPH}/${igUserId}/media`, {
+  const res = await fetch(`${graphBase}/${targetUserNode}/media`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -74,12 +102,25 @@ export const instagramAdapter: PlatformAdapter = {
   platform: "instagram",
   config: PLATFORM_LIMITS.instagram,
 
-  getAuthUrl({ state, redirectUri }) {
-    if (isMockMode() || !process.env.META_APP_ID) {
+  getAuthUrl({ state, redirectUri, mode }) {
+    if (isMockMode() || (!process.env.INSTAGRAM_APP_ID && !process.env.META_APP_ID)) {
       return `${getAppBaseUrl()}/oauth/mock?platform=instagram&state=${encodeURIComponent(state)}`;
     }
+    if (shouldUseDirectInstagramOAuth(mode) && process.env.INSTAGRAM_APP_ID) {
+      const params = new URLSearchParams({
+        enable_fb_login: "0",
+        force_authentication: "1",
+        client_id: process.env.INSTAGRAM_APP_ID,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope:
+          "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments",
+        state,
+      });
+      return `https://www.instagram.com/oauth/authorize?${params.toString()}`;
+    }
     const params = new URLSearchParams({
-      client_id: process.env.META_APP_ID,
+      client_id: process.env.META_APP_ID || "",
       redirect_uri: redirectUri,
       state,
       scope:
@@ -91,14 +132,10 @@ export const instagramAdapter: PlatformAdapter = {
 
   async connect(params: ConnectParams): Promise<ConnectedAccountProfile[]> {
     if (isMockMode()) {
-      if (!params.mockInput?.linkedFacebookPageId) {
-        throw new Error(
-          "Instagram Business account must be linked via an existing connected Facebook Page."
-        );
-      }
-      const username = (params.mockInput.username || "studio.ig").replace(/^@/, "");
-      const displayName = params.mockInput.displayName || "Studio Instagram";
+      const username = (params.mockInput?.username || "studio.ig").replace(/^@/, "");
+      const displayName = params.mockInput?.displayName || "Studio Instagram";
       const igId = `ig_biz_${Date.now().toString().slice(-8)}`;
+      const isLinked = Boolean(params.mockInput?.linkedFacebookPageId);
       return [
         {
           platform: "instagram",
@@ -110,10 +147,119 @@ export const instagramAdapter: PlatformAdapter = {
           refreshToken: `mock_ig_refresh_${Date.now()}`,
           expiresInSeconds: 60 * 60 * 24 * 60,
           metadata: {
-            accountType: params.mockInput.accountType || "business",
+            accountType: params.mockInput?.accountType || "business",
+            oauthProvider: isLinked ? "facebook_page" : "instagram_direct",
             igBusinessAccountId: igId,
-            linkedFacebookPageId: params.mockInput.linkedFacebookPageId,
-            linkedFacebookPageName: params.mockInput.linkedFacebookPageName,
+            ...(params.mockInput?.linkedFacebookPageId
+              ? { linkedFacebookPageId: params.mockInput.linkedFacebookPageId }
+              : {}),
+            ...(params.mockInput?.linkedFacebookPageName
+              ? { linkedFacebookPageName: params.mockInput.linkedFacebookPageName }
+              : {}),
+            scheduleSlots: { days: [1, 2, 3, 4, 5], times: ["09:00", "13:00", "19:00"] },
+          },
+        },
+      ];
+    }
+
+    const cleanCode = (params.code || "").replace(/#_$/, "");
+
+    if (shouldUseDirectInstagramOAuth(params.mode)) {
+      const appId = process.env.INSTAGRAM_APP_ID;
+      const appSecret = process.env.INSTAGRAM_APP_SECRET;
+      if (!appId || !appSecret) {
+        throw new Error("INSTAGRAM_APP_ID or INSTAGRAM_APP_SECRET is missing in .env");
+      }
+
+      const tokenRes = await fetch("https://api.instagram.com/oauth/access_token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: appId,
+          client_secret: appSecret,
+          grant_type: "authorization_code",
+          redirect_uri: params.redirectUri,
+          code: cleanCode,
+        }),
+      });
+      const tokenJson = (await tokenRes.json()) as {
+        access_token?: string;
+        user_id?: string | number;
+        error_message?: string;
+        error?: { message?: string };
+        data?: Array<{ access_token?: string; user_id?: string | number }>;
+      };
+
+      const shortToken = tokenJson.access_token || tokenJson.data?.[0]?.access_token;
+      const shortUserId = tokenJson.user_id ?? tokenJson.data?.[0]?.user_id;
+      if (!tokenRes.ok || !shortToken) {
+        throw new Error(
+          tokenJson.error_message ||
+            tokenJson.error?.message ||
+            "Instagram Direct OAuth failed"
+        );
+      }
+
+      const longUrl = new URL("https://graph.instagram.com/access_token");
+      longUrl.searchParams.set("grant_type", "ig_exchange_token");
+      longUrl.searchParams.set("client_secret", appSecret);
+      longUrl.searchParams.set("access_token", shortToken);
+
+      let finalToken = shortToken;
+      let expiresInSeconds = 60 * 60 * 24 * 60;
+      try {
+        const longRes = await fetch(longUrl.toString());
+        const longJson = (await longRes.json()) as {
+          access_token?: string;
+          expires_in?: number;
+        };
+        if (longRes.ok && longJson.access_token) {
+          finalToken = longJson.access_token;
+          if (longJson.expires_in) {
+            expiresInSeconds = longJson.expires_in;
+          }
+        }
+      } catch {
+        // Keep short-lived token if long-lived exchange fails transiently
+      }
+
+      const profileRes = await fetch(
+        `${IG_GRAPH}/me?fields=user_id,id,username,name,account_type,profile_picture_url&access_token=${encodeURIComponent(
+          finalToken
+        )}`
+      );
+      const profile = (await profileRes.json()) as {
+        id?: string;
+        user_id?: string;
+        username?: string;
+        name?: string;
+        account_type?: string;
+        profile_picture_url?: string;
+        error?: { message?: string };
+      };
+      if (!profileRes.ok) {
+        throw new Error(
+          profile.error?.message || "Failed to fetch Instagram account profile"
+        );
+      }
+
+      const resolvedId = String(profile.user_id || profile.id || shortUserId || `ig_${Date.now()}`);
+      const igContainerId = String(profile.id || profile.user_id || shortUserId || resolvedId);
+
+      return [
+        {
+          platform: "instagram",
+          platformUserId: resolvedId,
+          username: profile.username || "instagram_user",
+          displayName: profile.name || profile.username || "Instagram Account",
+          profilePictureUrl: profile.profile_picture_url || null,
+          accessToken: finalToken,
+          refreshToken: finalToken,
+          expiresInSeconds,
+          metadata: {
+            accountType: mapIgAccountType(profile.account_type),
+            oauthProvider: "instagram_direct",
+            igBusinessAccountId: igContainerId,
             scheduleSlots: { days: [1, 2, 3, 4, 5], times: ["09:00", "13:00", "19:00"] },
           },
         },
@@ -124,7 +270,7 @@ export const instagramAdapter: PlatformAdapter = {
     tokenUrl.searchParams.set("client_id", process.env.META_APP_ID || "");
     tokenUrl.searchParams.set("client_secret", process.env.META_APP_SECRET || "");
     tokenUrl.searchParams.set("redirect_uri", params.redirectUri);
-    tokenUrl.searchParams.set("code", params.code || "");
+    tokenUrl.searchParams.set("code", cleanCode);
 
     const tokenRes = await fetch(tokenUrl.toString());
     const tokenJson = (await tokenRes.json()) as { access_token?: string; expires_in?: number; error?: { message: string } };
@@ -172,6 +318,7 @@ export const instagramAdapter: PlatformAdapter = {
         expiresInSeconds: tokenJson.expires_in ?? 60 * 60 * 24 * 60,
         metadata: {
           accountType: "business",
+          oauthProvider: "facebook_page",
           igBusinessAccountId: ig.id,
           linkedFacebookPageId: p.id,
           linkedFacebookPageName: p.name,
@@ -187,6 +334,30 @@ export const instagramAdapter: PlatformAdapter = {
         accessToken: `mock_ig_refreshed_${Date.now()}`,
         refreshToken: refreshToken || `mock_ig_refresh_${Date.now()}`,
         expiresInSeconds: 60 * 60 * 24 * 60,
+      };
+    }
+
+    if (
+      refreshToken.startsWith("IG") ||
+      (!process.env.META_APP_ID && Boolean(process.env.INSTAGRAM_APP_ID))
+    ) {
+      const url = new URL("https://graph.instagram.com/refresh_access_token");
+      url.searchParams.set("grant_type", "ig_refresh_token");
+      url.searchParams.set("access_token", refreshToken);
+
+      const res = await fetch(url.toString());
+      const json = (await res.json()) as {
+        access_token?: string;
+        expires_in?: number;
+        error?: { message: string };
+      };
+      if (!res.ok || !json.access_token) {
+        throw new Error(json.error?.message || "Failed to refresh Instagram token");
+      }
+      return {
+        accessToken: json.access_token,
+        refreshToken: json.access_token,
+        expiresInSeconds: json.expires_in ?? 60 * 60 * 24 * 60,
       };
     }
 
@@ -219,7 +390,7 @@ export const instagramAdapter: PlatformAdapter = {
     }
     if (channel.metadata.accountType === "personal") {
       throw new Error(
-        "Instagram Graph API only supports Business or Creator accounts linked to a Facebook Page."
+        "Instagram API publishing requires a Professional (Business or Creator) Instagram account."
       );
     }
 
@@ -256,7 +427,11 @@ export const instagramAdapter: PlatformAdapter = {
       };
     }
 
-    const igUserId = channel.metadata.igBusinessAccountId || channel.platformUserId;
+    const direct = isDirectInstagramChannel(channel);
+    const graphBase = direct ? IG_GRAPH : META_GRAPH;
+    const targetUserNode = direct
+      ? "me"
+      : channel.metadata.igBusinessAccountId || channel.platformUserId;
     const isCarousel =
       effectiveType === "carousel" ||
       (effectiveType !== "story" && payload.mediaUrls.length > 1);
@@ -276,12 +451,12 @@ export const instagramAdapter: PlatformAdapter = {
         } else {
           childBody.image_url = item.url;
         }
-        const childId = await createInstagramContainer(igUserId, childBody);
-        await waitForInstagramContainerReady(childId, channel.accessToken);
+        const childId = await createInstagramContainer(graphBase, targetUserNode, childBody);
+        await waitForInstagramContainerReady(graphBase, childId, channel.accessToken);
         childIds.push(childId);
       }
 
-      parentCreationId = await createInstagramContainer(igUserId, {
+      parentCreationId = await createInstagramContainer(graphBase, targetUserNode, {
         media_type: "CAROUSEL",
         children: childIds.join(","),
         caption: payload.caption,
@@ -309,12 +484,12 @@ export const instagramAdapter: PlatformAdapter = {
         if (opts?.collaborators?.length) containerBody.collaborators = opts.collaborators;
       }
 
-      parentCreationId = await createInstagramContainer(igUserId, containerBody);
+      parentCreationId = await createInstagramContainer(graphBase, targetUserNode, containerBody);
     }
 
-    await waitForInstagramContainerReady(parentCreationId, channel.accessToken);
+    await waitForInstagramContainerReady(graphBase, parentCreationId, channel.accessToken);
 
-    const publishRes = await fetch(`${META_GRAPH}/${igUserId}/media_publish`, {
+    const publishRes = await fetch(`${graphBase}/${targetUserNode}/media_publish`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -333,7 +508,7 @@ export const instagramAdapter: PlatformAdapter = {
         : `https://instagram.com/p/${publishJson.id}`;
     try {
       const infoRes = await fetch(
-        `${META_GRAPH}/${publishJson.id}?fields=permalink&access_token=${encodeURIComponent(
+        `${graphBase}/${publishJson.id}?fields=permalink&access_token=${encodeURIComponent(
           channel.accessToken
         )}`
       );
@@ -361,8 +536,9 @@ export const instagramAdapter: PlatformAdapter = {
         rawResponse: { id: platformPostId, mock: true },
       };
     }
+    const graphBase = isDirectInstagramChannel(channel) ? IG_GRAPH : META_GRAPH;
     const res = await fetch(
-      `${META_GRAPH}/${platformPostId}?fields=id,permalink&access_token=${encodeURIComponent(
+      `${graphBase}/${platformPostId}?fields=id,permalink&access_token=${encodeURIComponent(
         channel.accessToken
       )}`
     );
@@ -390,7 +566,8 @@ export const instagramAdapter: PlatformAdapter = {
         rawResponse: { id: commentId, mediaId: platformPostId, text, mock: true },
       };
     }
-    const res = await fetch(`${META_GRAPH}/${platformPostId}/comments`, {
+    const graphBase = isDirectInstagramChannel(channel) ? IG_GRAPH : META_GRAPH;
+    const res = await fetch(`${graphBase}/${platformPostId}/comments`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: text, access_token: channel.accessToken }),
@@ -409,8 +586,9 @@ export const instagramAdapter: PlatformAdapter = {
     if (isMockMode() || !platformPostId) {
       return [];
     }
+    const graphBase = isDirectInstagramChannel(channel) ? IG_GRAPH : META_GRAPH;
     const res = await fetch(
-      `${META_GRAPH}/${platformPostId}/comments?fields=id,username,text,timestamp&access_token=${encodeURIComponent(
+      `${graphBase}/${platformPostId}/comments?fields=id,username,text,timestamp&access_token=${encodeURIComponent(
         channel.accessToken
       )}`
     );
