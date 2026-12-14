@@ -174,6 +174,115 @@ export const facebookAdapter: PlatformAdapter = {
     }
 
     const pageId = channel.metadata.pageId || channel.platformUserId;
+    const images = payload.mediaUrls.filter((m) => m.type === "image");
+    const videos = payload.mediaUrls.filter((m) => m.type === "video");
+
+    // For photo feed / carousel posts, upload unpublished media binaries first and attach via /feed
+    // so images always render inline on the Facebook Page timeline without external crawler errors.
+    if (images.length > 0 && videos.length === 0 && effectiveType !== "story") {
+      const uploadedMediaIds: string[] = [];
+      for (const [idx, img] of images.slice(0, 10).entries()) {
+        let photoId: string | undefined;
+        try {
+          const dl = await fetch(img.url);
+          if (dl.ok) {
+            const buf = await dl.arrayBuffer();
+            const contentType = dl.headers.get("content-type") || img.mimeType || "image/jpeg";
+            const ext = contentType.includes("png")
+              ? "png"
+              : contentType.includes("webp")
+                ? "webp"
+                : "jpg";
+            const form = new FormData();
+            form.append(
+              "source",
+              new Blob([buf], { type: contentType.includes("jfif") ? "image/jpeg" : contentType }),
+              `photo_${idx + 1}.${ext}`
+            );
+            form.append("published", "false");
+            form.append("access_token", channel.accessToken);
+
+            const upRes = await fetch(`${META_GRAPH}/${pageId}/photos`, {
+              method: "POST",
+              body: form,
+            });
+            const upJson = (await upRes.json()) as { id?: string; error?: { message: string } };
+            if (!upRes.ok || !upJson.id) {
+              throw new Error(upJson.error?.message || "Facebook binary photo upload failed");
+            }
+            photoId = upJson.id;
+          }
+        } catch (binErr) {
+          // Fall back to URL-based unpublished upload if local/storage download failed
+          const urlRes = await fetch(`${META_GRAPH}/${pageId}/photos`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              url: img.url,
+              published: false,
+              access_token: channel.accessToken,
+            }),
+          });
+          const urlJson = (await urlRes.json()) as { id?: string; error?: { message: string } };
+          if (!urlRes.ok || !urlJson.id) {
+            throw new Error(
+              urlJson.error?.message ||
+                (binErr instanceof Error ? binErr.message : "Facebook photo upload failed")
+            );
+          }
+          photoId = urlJson.id;
+        }
+        if (photoId) uploadedMediaIds.push(photoId);
+      }
+
+      const feedBody: Record<string, unknown> = {
+        message: payload.caption,
+        attached_media: uploadedMediaIds.map((media_fbid) => ({ media_fbid })),
+        access_token: channel.accessToken,
+        ...(opts?.link_url ? { link: opts.link_url } : {}),
+        ...(opts?.published !== undefined ? { published: opts.published } : {}),
+      };
+
+      const feedRes = await fetch(`${META_GRAPH}/${pageId}/feed`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(feedBody),
+      });
+      const feedJson = (await feedRes.json()) as {
+        id?: string;
+        post_id?: string;
+        error?: { message: string };
+      };
+      if (!feedRes.ok || (!feedJson.id && !feedJson.post_id)) {
+        throw new Error(feedJson.error?.message || "Facebook feed publish with photos failed");
+      }
+
+      const id = feedJson.post_id || feedJson.id!;
+      let permalink = `https://facebook.com/${id}`;
+      try {
+        const infoRes = await fetch(
+          `${META_GRAPH}/${id}?fields=permalink_url&access_token=${encodeURIComponent(
+            channel.accessToken
+          )}`
+        );
+        if (infoRes.ok) {
+          const infoJson = (await infoRes.json()) as { permalink_url?: string };
+          if (infoJson.permalink_url) permalink = infoJson.permalink_url;
+        }
+      } catch {
+        // Fall back to default Facebook post URL
+      }
+
+      return {
+        platformPostId: id,
+        platformPostUrl: permalink,
+        rawResponse: {
+          ...feedJson,
+          uploadedMediaIds,
+        } as unknown as Record<string, unknown>,
+      };
+    }
+
     const firstMedia = payload.mediaUrls[0];
     let endpoint = `${META_GRAPH}/${pageId}/feed`;
     const body: Record<string, unknown> = {

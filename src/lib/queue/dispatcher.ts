@@ -33,7 +33,7 @@ export function ensureMockSchedulerLoop(): void {
   startInProcessSchedulerLoop();
 }
 
-function enqueueWithTimeout(workspaceId: string, postId: string, timeoutMs = 4500): Promise<void> {
+function enqueueWithTimeout(workspaceId: string, postId: string, timeoutMs = 12000): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`Redis enqueue timed out after ${timeoutMs}ms`));
@@ -61,7 +61,7 @@ export async function enqueuePostPublish(workspaceId: string, postId: string): P
 
   if (!isMockMode() && process.env.REDIS_URL) {
     try {
-      await enqueueWithTimeout(workspaceId, postId, 4500);
+      await enqueueWithTimeout(workspaceId, postId, 12000);
       return;
     } catch (err) {
       console.warn(

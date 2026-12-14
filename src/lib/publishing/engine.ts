@@ -7,6 +7,7 @@ import { dispatchWorkspaceWebhook } from "@/lib/webhooks/dispatcher";
 
 const MAX_RETRIES = 3;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const activePostLocks = new Set<string>();
 
 function isTokenNearExpiry(expiresAt: string | null): boolean {
   if (!expiresAt) return false;
@@ -32,6 +33,22 @@ export async function publishSinglePost(
   workspaceId: string,
   postId: string
 ): Promise<PostWithRelations | null> {
+  if (activePostLocks.has(postId)) {
+    return store.getPost(workspaceId, postId);
+  }
+  activePostLocks.add(postId);
+
+  try {
+    return await executePublishSinglePost(workspaceId, postId);
+  } finally {
+    activePostLocks.delete(postId);
+  }
+}
+
+async function executePublishSinglePost(
+  workspaceId: string,
+  postId: string
+): Promise<PostWithRelations | null> {
   const post = await store.getPost(workspaceId, postId);
   if (!post) return null;
 
@@ -52,7 +69,7 @@ export async function publishSinglePost(
   let failureCount = 0;
 
   for (const pc of post.postChannels) {
-    if (pc.status === "published") {
+    if (pc.status === "published" && pc.platformPostId) {
       successCount++;
       continue;
     }

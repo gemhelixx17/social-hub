@@ -6,7 +6,7 @@ import { SUPPORTED_PLATFORMS, type Platform } from "@/lib/db/types";
 import { verifyCsrfOrigin } from "@/lib/security/csrf";
 
 const captionSchema = z.object({
-  topic: z.string().min(2, "Enter a short topic or prompt").max(400),
+  topic: z.string().min(2, "Enter a short topic or prompt").max(600),
   tone: z.enum(["casual", "professional", "witty", "concise"]).optional().default("professional"),
   includeHashtags: z.boolean().optional().default(true),
   platforms: z
@@ -37,12 +37,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const result = await generateAiCaptions({
-    topic: parsed.data.topic,
-    tone: parsed.data.tone,
-    includeHashtags: parsed.data.includeHashtags,
-    platforms: parsed.data.platforms as Platform[],
-  });
+  try {
+    const result = await generateAiCaptions({
+      workspaceId: auth.session.workspace.id,
+      topic: parsed.data.topic,
+      tone: parsed.data.tone,
+      includeHashtags: parsed.data.includeHashtags,
+      platforms: parsed.data.platforms as Platform[],
+    });
 
-  return NextResponse.json(result);
+    return NextResponse.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "AI generation failed";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
 }

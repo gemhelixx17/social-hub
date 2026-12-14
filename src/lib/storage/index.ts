@@ -3,7 +3,7 @@ import path from "path";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getAppBaseUrl, isMockMode } from "@/lib/utils";
 
-const IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const IMAGE_MIMES = new Set(["image/jpeg", "image/pjpeg", "image/jfif", "image/png", "image/webp"]);
 const VIDEO_MIMES = new Set(["video/mp4", "video/quicktime"]);
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB
@@ -18,7 +18,10 @@ export interface UploadValidationResult {
 
 export function sanitizeFilename(rawName: string): string {
   const base = path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, "_");
-  const cleaned = base.replace(/\.+/g, ".").replace(/^\.+/, "");
+  const cleaned = base
+    .replace(/\.+/g, ".")
+    .replace(/^\.+/, "")
+    .replace(/\.(jfif|jpe)$/i, ".jpg");
   return cleaned.slice(0, 100) || `upload_${Date.now()}`;
 }
 

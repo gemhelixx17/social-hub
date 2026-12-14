@@ -24,6 +24,7 @@ import type {
   UserRecord,
   WebhookDeliveryRecord,
   WebhookRecord,
+  WorkspaceAiConfig,
   WorkspaceMemberWithUser,
   WorkspaceRecord,
   WorkspaceRole,
@@ -177,6 +178,7 @@ export const store = {
     const w = membership.workspace;
     return {
       ...w,
+      aiConfig: (w.aiConfig ?? {}) as WorkspaceAiConfig,
       createdAt: w.createdAt.toISOString(),
       updatedAt: w.updatedAt.toISOString(),
     };
@@ -191,6 +193,7 @@ export const store = {
     if (!w) return null;
     return {
       ...w,
+      aiConfig: (w.aiConfig ?? {}) as WorkspaceAiConfig,
       createdAt: w.createdAt.toISOString(),
       updatedAt: w.updatedAt.toISOString(),
     };
@@ -266,6 +269,7 @@ export const store = {
       },
       workspace: {
         ...workspace,
+        aiConfig: (workspace.aiConfig ?? {}) as WorkspaceAiConfig,
         createdAt: workspace.createdAt.toISOString(),
         updatedAt: workspace.updatedAt.toISOString(),
       },
@@ -318,9 +322,38 @@ export const store = {
     });
     return {
       ...updated,
+      aiConfig: (updated.aiConfig ?? {}) as WorkspaceAiConfig,
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
     };
+  },
+
+  async getWorkspaceAiConfig(workspaceId: string): Promise<WorkspaceAiConfig> {
+    const ws = await this.getWorkspaceById(workspaceId);
+    return ws?.aiConfig ?? {};
+  },
+
+  async updateWorkspaceAiConfig(
+    workspaceId: string,
+    aiConfig: WorkspaceAiConfig
+  ): Promise<WorkspaceAiConfig> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.workspaces.findIndex((w) => w.id === workspaceId);
+      if (idx === -1) return aiConfig;
+      db.workspaces[idx] = {
+        ...db.workspaces[idx],
+        aiConfig,
+        updatedAt: new Date().toISOString(),
+      };
+      saveMockDb(db);
+      return aiConfig;
+    }
+    const updated = await prisma.workspace.update({
+      where: { id: workspaceId },
+      data: { aiConfig: aiConfig as object },
+    });
+    return (updated.aiConfig ?? {}) as WorkspaceAiConfig;
   },
 
   async deleteUserAndWorkspace(userId: string, workspaceId: string): Promise<void> {

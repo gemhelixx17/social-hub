@@ -262,10 +262,22 @@ export interface UserRecord {
   updatedAt: string;
 }
 
+export type AiProviderType = "gemini" | "openai_compatible";
+
+export interface WorkspaceAiConfig {
+  provider?: AiProviderType;
+  geminiApiKeyEncrypted?: string | null;
+  geminiModel?: string | null;
+  openaiBaseUrl?: string | null;
+  openaiApiKeyEncrypted?: string | null;
+  openaiModel?: string | null;
+}
+
 export interface WorkspaceRecord {
   id: string;
   ownerId: string;
   name: string;
+  aiConfig?: WorkspaceAiConfig;
   createdAt: string;
   updatedAt: string;
 }

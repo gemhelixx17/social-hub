@@ -91,6 +91,7 @@ export default function CreatePostPage() {
   const [aiTopic, setAiTopic] = useState("");
   const [aiTone, setAiTone] = useState<"professional" | "casual" | "witty" | "concise">("professional");
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiStatusLabel, setAiStatusLabel] = useState<string>("");
   const [aiVariants, setAiVariants] = useState<
     Array<{ label: string; caption: string; firstComment: string }>
   >([]);
@@ -110,7 +111,8 @@ export default function CreatePostPage() {
     Promise.all([
       fetch("/api/channels").then((r) => r.json()),
       fetch("/api/auth/me").then((r) => r.json()),
-    ]).then(([chData, meData]) => {
+      fetch("/api/settings/ai").then((r) => (r.ok ? r.json() : null)),
+    ]).then(([chData, meData, aiData]) => {
       const list: ChannelRecord[] = chData.channels || [];
       setChannels(list);
       if (list.length > 0) {
@@ -119,6 +121,18 @@ export default function CreatePostPage() {
       }
       if (meData.user?.timezone) {
         setTimezone(meData.user.timezone);
+      }
+      if (aiData?.ai) {
+        const a = aiData.ai;
+        if (a.provider === "gemini") {
+          setAiStatusLabel(
+            a.hasGeminiKey ? `Gemini (${a.geminiModel})` : "Gemini (key not configured)"
+          );
+        } else {
+          setAiStatusLabel(
+            a.openaiBaseUrl ? `OpenAI-Compatible (${a.openaiModel})` : "OpenAI-Compatible (not configured)"
+          );
+        }
       }
     });
   }, []);
@@ -583,7 +597,7 @@ export default function CreatePostPage() {
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime"
+                  accept="image/jpeg,image/png,image/webp,.jfif,video/mp4,video/quicktime"
                   className="hidden"
                   onChange={(e) => void handleFiles(e.target.files)}
                 />
@@ -1311,8 +1325,23 @@ export default function CreatePostPage() {
         open={showAiModal}
         onClose={() => setShowAiModal(false)}
         title="AI Caption Assistant"
-        description="Generate tailored captions respecting your selected platforms' character limits."
+        description="Write your prompt in Indonesian or English — generates tailored captions respecting platform limits."
       >
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-secondary/40 px-3 py-2 text-xs">
+          <span className="text-muted-foreground">
+            Provider:{" "}
+            <strong className="text-foreground">
+              {aiStatusLabel || "Check Settings -> AI Writer"}
+            </strong>
+          </span>
+          <Link
+            href="/settings#ai-writer"
+            className="font-medium text-primary hover:underline"
+          >
+            Configure AI Key
+          </Link>
+        </div>
+
         <form onSubmit={handleGenerateAi} className="space-y-4">
           <div className="space-y-1">
             <label className="text-xs font-medium">What is this post about?</label>
@@ -1320,7 +1349,7 @@ export default function CreatePostPage() {
               rows={2}
               value={aiTopic}
               onChange={(e) => setAiTopic(e.target.value)}
-              placeholder="e.g. Launching our automated social media scheduling workflow"
+              placeholder="Contoh: Promo akhir pekan diskon 30% kopi susu gula aren di semua cabang"
               required
             />
           </div>
