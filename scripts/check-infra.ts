@@ -46,12 +46,18 @@ function withTimeoutParam(rawUrl: string, timeoutSec = 5): string {
 function deriveSessionUrl(rawUrl: string): string | null {
   try {
     const u = new URL(rawUrl);
+    let changed = false;
     if (u.port === "6543") {
       u.port = "5432";
       u.searchParams.delete("pgbouncer");
-      return u.toString();
+      changed = true;
     }
-    return null;
+    if (u.hostname.includes("-pooler.")) {
+      u.hostname = u.hostname.replace("-pooler.", ".");
+      u.searchParams.delete("pgbouncer");
+      changed = true;
+    }
+    return changed ? u.toString() : null;
   } catch {
     return null;
   }
@@ -153,9 +159,9 @@ async function main() {
         try {
           await sessionProbe.$queryRawUnsafe("SELECT 1");
           pushUrl = candidateSessionUrl;
-          console.log("  Using Session Mode (:5432) for schema DDL & prisma db push...");
+          console.log("  Using direct/session URL for schema DDL & prisma db push...");
         } catch {
-          console.log("  Port 5432 unreachable; falling back to DATABASE_URL (:6543) for db push...");
+          console.log("  Direct/session URL unreachable; falling back to DATABASE_URL for db push...");
         } finally {
           await sessionProbe.$disconnect().catch(() => {});
         }
@@ -171,12 +177,26 @@ async function main() {
         await ddlClient.$disconnect().catch(() => {});
       }
 
-      console.log("  Running `npx prisma db push`...");
-      execSync("npx prisma db push", {
+      console.log("  Running `npx prisma db push --skip-generate`...");
+      execSync("npx prisma db push --skip-generate", {
         stdio: "inherit",
         env: { ...process.env, DATABASE_URL: pushUrl },
       });
-      console.log("  Prisma schema pushed cleanly!");
+
+      const verifyClient = new PrismaClient({
+        datasources: { db: { url: withTimeoutParam(pushUrl, 5) } },
+      });
+      try {
+        const pushedTables = await verifyClient.$queryRawUnsafe<Array<{ table_name: string }>>(
+          "SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY table_name",
+          targetSchema
+        );
+        console.log(
+          `  Prisma schema pushed cleanly! (${pushedTables.length} tables: ${pushedTables.map((t) => t.table_name).join(", ")})`
+        );
+      } finally {
+        await verifyClient.$disconnect().catch(() => {});
+      }
     }
   }
 

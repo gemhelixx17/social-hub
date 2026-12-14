@@ -16,6 +16,7 @@ export function getBullMqConnection() {
     password: url.password ? decodeURIComponent(url.password) : undefined,
     db: Number.isFinite(dbPath) ? dbPath : 0,
     ...(url.protocol === "rediss:" ? { tls: {} } : {}),
+    connectTimeout: 4000,
     maxRetriesPerRequest: null,
   };
 }
