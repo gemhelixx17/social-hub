@@ -30,7 +30,6 @@ services:
     env_file:
       - .env
     environment:
-      MOCK_MODE: "false"
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/vibe_sosmed_bridge?schema=public
       REDIS_URL: redis://redis:6379
       NEXT_PUBLIC_APP_URL: http://localhost:3000
@@ -38,14 +37,13 @@ services:
   worker:
     build: .
     restart: unless-stopped
-    command: ["npm", "run", "worker"]
+    command: ["npm", "run", "worker:prod"]
     depends_on:
       - postgres
       - redis
     env_file:
       - .env
     environment:
-      MOCK_MODE: "false"
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/vibe_sosmed_bridge?schema=public
       REDIS_URL: redis://redis:6379
 
