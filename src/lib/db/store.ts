@@ -14,6 +14,7 @@ import type {
   MediaAssetRecord,
   MessageRecord,
   MockDatabase,
+  PasswordResetTokenRecord,
   PlatformOptionsMap,
   PostChannelRecord,
   PostMetricRecord,
@@ -75,6 +76,7 @@ function normalizeMockDb(rawDb: Partial<MockDatabase>): MockDatabase {
     postMetrics: rawDb.postMetrics ?? defaults.postMetrics,
     channelMetrics: rawDb.channelMetrics ?? defaults.channelMetrics,
     mediaAssets: rawDb.mediaAssets ?? defaults.mediaAssets,
+    passwordResetTokens: rawDb.passwordResetTokens ?? [],
   };
 }
 
@@ -161,6 +163,139 @@ export const store = {
     };
   },
 
+  async findUserByGoogleId(googleId: string): Promise<UserRecord | null> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      return db.users.find((u) => u.googleId === googleId) ?? null;
+    }
+    const u = await prisma.user.findUnique({ where: { googleId } });
+    if (!u) return null;
+    return {
+      ...u,
+      createdAt: u.createdAt.toISOString(),
+      updatedAt: u.updatedAt.toISOString(),
+    };
+  },
+
+  async linkGoogleAccount(
+    userId: string,
+    googleId: string,
+    avatarUrl?: string | null
+  ): Promise<UserRecord | null> {
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const idx = db.users.findIndex((u) => u.id === userId);
+      if (idx === -1) return null;
+      db.users[idx] = {
+        ...db.users[idx],
+        googleId,
+        ...(avatarUrl ? { avatarUrl } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      saveMockDb(db);
+      return db.users[idx];
+    }
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        googleId,
+        ...(avatarUrl ? { avatarUrl } : {}),
+      },
+    });
+    return {
+      ...updated,
+      createdAt: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  },
+
+  async createPasswordResetToken(
+    userId: string,
+    tokenHash: string,
+    expiresAt: string
+  ): Promise<PasswordResetTokenRecord> {
+    const now = new Date().toISOString();
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const list = db.passwordResetTokens ?? [];
+      const record: PasswordResetTokenRecord = {
+        id: generateId("prt"),
+        userId,
+        tokenHash,
+        expiresAt,
+        usedAt: null,
+        createdAt: now,
+      };
+      list.push(record);
+      db.passwordResetTokens = list;
+      saveMockDb(db);
+      return record;
+    }
+    const created = await prisma.passwordResetToken.create({
+      data: {
+        userId,
+        tokenHash,
+        expiresAt: new Date(expiresAt),
+      },
+    });
+    return {
+      id: created.id,
+      userId: created.userId,
+      tokenHash: created.tokenHash,
+      expiresAt: created.expiresAt.toISOString(),
+      usedAt: created.usedAt ? created.usedAt.toISOString() : null,
+      createdAt: created.createdAt.toISOString(),
+    };
+  },
+
+  async findValidPasswordResetToken(tokenHash: string): Promise<PasswordResetTokenRecord | null> {
+    const nowMs = Date.now();
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      const found = (db.passwordResetTokens ?? []).find(
+        (t) =>
+          t.tokenHash === tokenHash &&
+          !t.usedAt &&
+          new Date(t.expiresAt).getTime() > nowMs
+      );
+      return found ?? null;
+    }
+    const found = await prisma.passwordResetToken.findFirst({
+      where: {
+        tokenHash,
+        usedAt: null,
+        expiresAt: { gt: new Date(nowMs) },
+      },
+    });
+    if (!found) return null;
+    return {
+      id: found.id,
+      userId: found.userId,
+      tokenHash: found.tokenHash,
+      expiresAt: found.expiresAt.toISOString(),
+      usedAt: found.usedAt ? found.usedAt.toISOString() : null,
+      createdAt: found.createdAt.toISOString(),
+    };
+  },
+
+  async markPasswordResetTokenUsed(tokenId: string, userId: string): Promise<void> {
+    const now = new Date().toISOString();
+    if (isMockMode()) {
+      const db = ensureMockDb();
+      db.passwordResetTokens = (db.passwordResetTokens ?? []).map((t) =>
+        t.id === tokenId || (t.userId === userId && !t.usedAt) ? { ...t, usedAt: now } : t
+      );
+      saveMockDb(db);
+      return;
+    }
+    await prisma.passwordResetToken.updateMany({
+      where: {
+        OR: [{ id: tokenId }, { userId, usedAt: null }],
+      },
+      data: { usedAt: new Date(now) },
+    });
+  },
+
   async getWorkspaceForUser(userId: string): Promise<WorkspaceRecord | null> {
     if (isMockMode()) {
       const db = ensureMockDb();
@@ -205,6 +340,8 @@ export const store = {
     name: string;
     timezone: string;
     workspaceName?: string;
+    googleId?: string | null;
+    avatarUrl?: string | null;
   }): Promise<{ user: UserRecord; workspace: WorkspaceRecord }> {
     const now = new Date().toISOString();
     const email = input.email.trim().toLowerCase();
@@ -216,6 +353,8 @@ export const store = {
         passwordHash: input.passwordHash,
         name: input.name.trim(),
         timezone: input.timezone || "UTC",
+        googleId: input.googleId ?? null,
+        avatarUrl: input.avatarUrl ?? null,
         createdAt: now,
         updatedAt: now,
       };
@@ -245,6 +384,8 @@ export const store = {
         passwordHash: input.passwordHash,
         name: input.name.trim(),
         timezone: input.timezone || "UTC",
+        ...(input.googleId ? { googleId: input.googleId } : {}),
+        ...(input.avatarUrl ? { avatarUrl: input.avatarUrl } : {}),
         ownedWorkspaces: {
           create: {
             name: input.workspaceName?.trim() || `${input.name.trim()}'s Workspace`,

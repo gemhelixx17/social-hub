@@ -259,8 +259,19 @@ export interface UserRecord {
   passwordHash: string;
   name: string;
   timezone: string;
+  googleId?: string | null;
+  avatarUrl?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PasswordResetTokenRecord {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: string;
+  usedAt: string | null;
+  createdAt: string;
 }
 
 export type AiProviderType = "gemini" | "openai_compatible";
@@ -508,4 +519,5 @@ export interface MockDatabase {
   postMetrics: PostMetricRecord[];
   channelMetrics: ChannelMetricRecord[];
   mediaAssets: MediaAssetRecord[];
+  passwordResetTokens?: PasswordResetTokenRecord[];
 }
