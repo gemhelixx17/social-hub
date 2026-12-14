@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { computeBestTimesFromPosts } from "@/lib/analytics/sync";
 import { requireApiAuth } from "@/lib/auth/session";
 import { store } from "@/lib/db/store";
 
@@ -114,10 +115,6 @@ export async function GET(request: NextRequest) {
     dailySeries,
     channelSummaries,
     topPosts,
-    bestTimes: [
-      { day: "Tuesday", window: "13:00 – 15:00", uplift: "+28% reach" },
-      { day: "Thursday", window: "19:00 – 20:30", uplift: "+34% engagement" },
-      { day: "Saturday", window: "09:30 – 11:00", uplift: "+19% views" },
-    ],
+    bestTimes: computeBestTimesFromPosts(posts, postMetrics),
   });
 }

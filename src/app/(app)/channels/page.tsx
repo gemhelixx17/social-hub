@@ -110,21 +110,6 @@ function ChannelsContent() {
     }
   };
 
-  const handleSimulateExpiry = async (ch: ChannelRecord) => {
-    const nextStatus = ch.status === "connected" ? "expired" : "connected";
-    await fetch(`/api/channels/${ch.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: nextStatus }),
-    });
-    toast({
-      title: `Channel marked ${nextStatus}`,
-      description: "Test token refresh or reconnect flow",
-      variant: "info",
-    });
-    await loadChannels();
-  };
-
   const openScheduleEditor = (ch: ChannelRecord) => {
     const slots = ch.metadata.scheduleSlots || {
       days: [1, 2, 3, 4, 5],
@@ -397,12 +382,6 @@ function ChannelsContent() {
                           label: "Reconnect OAuth",
                           icon: <Link2 className="h-3.5 w-3.5" />,
                           onClick: () => startOAuth(ch.platform, getReconnectMode(ch)),
-                        },
-                        {
-                          label:
-                            ch.status === "connected" ? "Simulate Token Expiry" : "Mark Active",
-                          icon: <AlertTriangle className="h-3.5 w-3.5" />,
-                          onClick: () => void handleSimulateExpiry(ch),
                         },
                         {
                           label: "Disconnect Channel",

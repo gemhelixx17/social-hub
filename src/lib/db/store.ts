@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { syncRealWorkspaceMetrics } from "@/lib/analytics/sync";
 import { prisma } from "./prisma";
 import type {
   ApiKeyRecord,
@@ -1280,27 +1281,10 @@ export const store = {
     return rows.map((r) => ({ ...r, collectedAt: r.collectedAt.toISOString() }));
   },
 
-  async syncWorkspaceMetrics(workspaceId: string): Promise<{ syncedChannels: number; syncedPosts: number }> {
-    const now = new Date().toISOString();
-    const todayPrefix = now.slice(0, 10);
-
-    const channels = await prisma.channel.findMany({ where: { workspaceId } });
-    for (const ch of channels) {
-      const reach = Math.round(2500 + Math.random() * 9000);
-      const impressions = Math.round(reach * 1.45);
-      await prisma.channelMetric.create({
-        data: {
-          channelId: ch.id,
-          followers: 5000,
-          reach,
-          impressions,
-          engagement: Math.round(reach * 0.058),
-          clicks: Math.round(reach * 0.024),
-          views: Math.round(impressions * 0.65),
-        },
-      });
-    }
-    return { syncedChannels: channels.length, syncedPosts: 0 };
+  async syncWorkspaceMetrics(
+    workspaceId: string
+  ): Promise<{ syncedChannels: number; syncedPosts: number; warnings: string[] }> {
+    return syncRealWorkspaceMetrics(workspaceId);
   },
 
   // ---------------- MEDIA ASSETS ----------------

@@ -82,9 +82,20 @@ export default function AnalyticsPage() {
     setSyncing(true);
     try {
       const res = await fetch("/api/analytics/sync", { method: "POST" });
+      const payload = await res.json().catch(() => ({}));
       if (res.ok) {
-        toast({ title: "Channel & post metrics synced", variant: "success" });
+        toast({
+          title: "Metrics synced from platform APIs",
+          description: `Synced ${payload.syncedChannels ?? 0} channels & ${payload.syncedPosts ?? 0} posts.`,
+          variant: "success",
+        });
         await loadAnalytics();
+      } else {
+        toast({
+          title: "Metrics sync failed",
+          description: payload.error || "Unable to fetch metrics from platform APIs",
+          variant: "error",
+        });
       }
     } finally {
       setSyncing(false);
@@ -223,21 +234,28 @@ export default function AnalyticsPage() {
             <h2 className="text-sm font-semibold">Best Times to Post</h2>
           </div>
           <div className="space-y-2.5">
-            {data?.bestTimes.map((bt) => (
-              <div
-                key={bt.day}
-                className="flex items-center justify-between rounded-lg border bg-background px-3 py-2.5 text-xs"
-              >
-                <div className="flex items-center gap-2">
-                  <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                  <div>
-                    <p className="font-semibold">{bt.day}</p>
-                    <p className="text-[11px] text-muted-foreground">{bt.window}</p>
+            {!data || data.bestTimes.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Belum cukup data performa post asli untuk menghitung jam posting terbaik. Publish
+                minimal 2 post lalu klik &quot;Sync Metrics&quot;.
+              </p>
+            ) : (
+              data.bestTimes.map((bt) => (
+                <div
+                  key={`${bt.day}-${bt.window}`}
+                  className="flex items-center justify-between rounded-lg border bg-background px-3 py-2.5 text-xs"
+                >
+                  <div className="flex items-center gap-2">
+                    <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+                    <div>
+                      <p className="font-semibold">{bt.day}</p>
+                      <p className="text-[11px] text-muted-foreground">{bt.window}</p>
+                    </div>
                   </div>
+                  <Badge variant="success">{bt.uplift}</Badge>
                 </div>
-                <Badge variant="success">{bt.uplift}</Badge>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>

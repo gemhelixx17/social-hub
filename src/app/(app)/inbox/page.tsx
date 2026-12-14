@@ -6,13 +6,11 @@ import {
   Send,
   MessageSquare,
   Mail,
-  Plus,
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input, Select, Textarea } from "@/components/ui/input";
-import { Modal } from "@/components/ui/modal";
+import { Select, Textarea } from "@/components/ui/input";
 import { PlatformIcon } from "@/components/platforms/PlatformBadge";
 import { useToast } from "@/components/ui/toast";
 import type { Platform } from "@/lib/db/types";
@@ -34,30 +32,17 @@ interface InboxItem {
   createdAt: string;
 }
 
-interface ChannelOption {
-  id: string;
-  platform: Platform;
-  displayName: string;
-  username: string;
-}
-
 export default function UnifiedInboxPage() {
   const { toast } = useToast();
   const [items, setItems] = useState<InboxItem[]>([]);
-  const [channels, setChannels] = useState<ChannelOption[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [typeFilter, setTypeFilter] = useState<"all" | "comment" | "dm">("all");
   const [platformFilter, setPlatformFilter] = useState<"all" | Platform>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
-
-  const [showSimModal, setShowSimModal] = useState(false);
-  const [simKind, setSimKind] = useState<"comment" | "dm">("comment");
-  const [simChannelId, setSimChannelId] = useState("");
-  const [simAuthor, setSimAuthor] = useState("@alex.fan");
-  const [simText, setSimText] = useState("");
 
   const loadInbox = async () => {
     try {
@@ -67,9 +52,6 @@ export default function UnifiedInboxPage() {
       const nextItems: InboxItem[] = data.items || [];
       setItems(nextItems);
       setUnreadCount(data.unreadCount || 0);
-      const chs: ChannelOption[] = data.channels || [];
-      setChannels(chs);
-      if (!simChannelId && chs.length > 0) setSimChannelId(chs[0].id);
       if (nextItems.length > 0 && (!selectedId || !nextItems.some((i) => i.id === selectedId))) {
         setSelectedId(nextItems[0].id);
       }
@@ -94,6 +76,30 @@ export default function UnifiedInboxPage() {
       });
       setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, isRead: true } : x)));
       setUnreadCount((c) => Math.max(0, c - 1));
+    }
+  };
+
+  const handleSyncComments = async () => {
+    setSyncing(true);
+    try {
+      const res = await fetch("/api/inbox/sync", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast({
+          title: "Komentar disinkronkan",
+          description: `${data.imported ?? 0} komentar baru diambil dari platform.`,
+          variant: "success",
+        });
+        await loadInbox();
+      } else {
+        toast({
+          title: "Gagal sinkronisasi",
+          description: data.error || "Tidak dapat mengambil komentar dari platform.",
+          variant: "error",
+        });
+      }
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -130,29 +136,6 @@ export default function UnifiedInboxPage() {
     }
   };
 
-  const handleSimulate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!simChannelId || !simText.trim()) return;
-    const res = await fetch("/api/inbox/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        kind: simKind,
-        channelId: simChannelId,
-        author: simAuthor.trim(),
-        text: simText.trim(),
-      }),
-    });
-    if (res.ok) {
-      toast({ title: "Inbound message simulated", variant: "success" });
-      setSimText("");
-      setShowSimModal(false);
-      await loadInbox();
-    } else {
-      toast({ title: "Simulation failed", variant: "error" });
-    }
-  };
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -171,9 +154,9 @@ export default function UnifiedInboxPage() {
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </Button>
-          <Button size="sm" onClick={() => setShowSimModal(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            Simulate Inbound
+          <Button size="sm" onClick={() => void handleSyncComments()} disabled={syncing}>
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+            {syncing ? "Syncing..." : "Sync Comments"}
           </Button>
         </div>
       </div>
@@ -226,7 +209,8 @@ export default function UnifiedInboxPage() {
               <Inbox className="h-8 w-8 text-muted-foreground/50" />
               <p className="mt-2 text-sm font-semibold">Inbox is clear</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Simulate an inbound comment or DM to test real-time replies.
+                Klik &quot;Sync Comments&quot; untuk mengambil komentar terbaru dari postingan yang
+                sudah terbit.
               </p>
             </div>
           ) : (
@@ -332,69 +316,6 @@ export default function UnifiedInboxPage() {
           )}
         </div>
       </div>
-
-      {/* Simulate Inbound Modal */}
-      <Modal
-        open={showSimModal}
-        onClose={() => setShowSimModal(false)}
-        title="Simulate Inbound Comment or DM"
-        description="Test Unified Inbox replies and outbound comment.received / message.received webhooks."
-      >
-        <form onSubmit={handleSimulate} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Type</label>
-              <Select
-                value={simKind}
-                onChange={(e) => setSimKind(e.target.value as "comment" | "dm")}
-              >
-                <option value="comment">Post Comment</option>
-                <option value="dm">Direct Message</option>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Channel</label>
-              <Select
-                value={simChannelId}
-                onChange={(e) => setSimChannelId(e.target.value)}
-              >
-                {channels.map((ch) => (
-                  <option key={ch.id} value={ch.id}>
-                    {ch.displayName} ({ch.platform})
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-medium">Sender / Author</label>
-            <Input
-              value={simAuthor}
-              onChange={(e) => setSimAuthor(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-medium">Message Text</label>
-            <Textarea
-              rows={3}
-              value={simText}
-              onChange={(e) => setSimText(e.target.value)}
-              placeholder="Hey! Love this tutorial — do you have an API guide?"
-              required
-            />
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setShowSimModal(false)}>
-              Cancel
-            </Button>
-            <Button type="submit">Create Inbound Event</Button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 }
