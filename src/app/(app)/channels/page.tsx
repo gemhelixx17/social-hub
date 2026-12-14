@@ -42,7 +42,7 @@ function ChannelsContent() {
 
   const loadChannels = async () => {
     try {
-      const res = await fetch("/api/channels");
+      const res = await fetch("/api/channels", { cache: "no-store" });
       const data = await res.json();
       setChannels(data.channels || []);
     } finally {
