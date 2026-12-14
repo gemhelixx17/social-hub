@@ -25,6 +25,41 @@ export function sanitizeFilename(rawName: string): string {
   return cleaned.slice(0, 100) || `upload_${Date.now()}`;
 }
 
+/**
+ * Losslessly strips JPEG APP11 (0xFFEB, e.g. Gemini C2PA/JUMBF) metadata segments
+ * without re-encoding pixels so strict social image ingestors don't reject or stall.
+ */
+export function stripJpegApp11Segments(buf: Buffer): Buffer {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return buf;
+  const parts: Buffer[] = [buf.subarray(0, 2)];
+  let i = 2;
+  let stripped = false;
+  while (i < buf.length - 1 && buf[i] === 0xff) {
+    const marker = buf[i + 1];
+    if (marker === 0xda || marker === 0xd9) {
+      parts.push(buf.subarray(i));
+      break;
+    }
+    if (i + 3 >= buf.length) {
+      parts.push(buf.subarray(i));
+      break;
+    }
+    const len = buf.readUInt16BE(i + 2);
+    const segEnd = i + 2 + len;
+    if (segEnd > buf.length) {
+      parts.push(buf.subarray(i));
+      break;
+    }
+    if (marker === 0xeb) {
+      stripped = true;
+    } else {
+      parts.push(buf.subarray(i, segEnd));
+    }
+    i = segEnd;
+  }
+  return stripped ? Buffer.concat(parts) : buf;
+}
+
 export function validateUploadFile(
   filename: string,
   mimeType: string,
@@ -118,6 +153,12 @@ export async function saveUploadedMedia(params: {
   mimeType: string;
   workspaceId: string;
 }): Promise<string> {
+  const normalizedMime = params.mimeType.toLowerCase();
+  const bodyBuffer =
+    normalizedMime.includes("jpeg") || normalizedMime.includes("jfif")
+      ? stripJpegApp11Segments(params.buffer)
+      : params.buffer;
+  const uploadMime = normalizedMime.includes("jfif") ? "image/jpeg" : params.mimeType;
   const cfg = resolveS3Config();
   const hasS3 =
     !isMockMode() &&
@@ -138,8 +179,8 @@ export async function saveUploadedMedia(params: {
       new PutObjectCommand({
         Bucket: cfg.bucket!,
         Key: key,
-        Body: params.buffer,
-        ContentType: params.mimeType,
+        Body: bodyBuffer,
+        ContentType: uploadMime,
       })
     );
     return buildPublicS3Url(cfg, key);
@@ -150,6 +191,6 @@ export async function saveUploadedMedia(params: {
     fs.mkdirSync(uploadDir, { recursive: true });
   }
   const dest = path.join(uploadDir, params.safeFilename);
-  fs.writeFileSync(dest, params.buffer);
+  fs.writeFileSync(dest, bodyBuffer);
   return `${getAppBaseUrl()}/uploads/${params.safeFilename}`;
 }

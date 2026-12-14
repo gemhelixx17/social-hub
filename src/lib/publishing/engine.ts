@@ -257,7 +257,9 @@ async function executePublishSinglePost(
         });
 
         if (attempt < MAX_RETRIES - 1) {
-          await sleep(250 * Math.pow(2, attempt));
+          const isTransient = /unexpected error|code 2|temporarily|rate/i.test(lastError);
+          const delayMs = isTransient ? 2000 * Math.pow(2, attempt) : 400 * Math.pow(2, attempt);
+          await sleep(delayMs);
         }
       }
     }

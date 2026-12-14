@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+import { stripJpegApp11Segments } from "@/lib/storage";
 import { getAppBaseUrl, isMockMode } from "@/lib/utils";
 import { PLATFORM_LIMITS, resolveEffectiveContentType, validateForPlatform } from "./constraints";
 import type {
@@ -14,6 +16,147 @@ import type {
 } from "./types";
 
 const META_GRAPH = "https://graph.facebook.com/v21.0";
+
+function buildMultipartFormDataBuffer(
+  fields: Record<string, string>,
+  file: { field: string; filename: string; contentType: string; data: Buffer }
+): { boundary: string; body: Buffer } {
+  const boundary = `----SosmedHubBoundary${crypto.randomBytes(12).toString("hex")}`;
+  const chunks: Buffer[] = [];
+  for (const [k, v] of Object.entries(fields)) {
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`
+      )
+    );
+  }
+  chunks.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${file.field}"; filename="${file.filename}"\r\nContent-Type: ${file.contentType}\r\n\r\n`
+    )
+  );
+  chunks.push(file.data);
+  chunks.push(Buffer.from(`\r\n--${boundary}--\r\n`));
+  return { boundary, body: Buffer.concat(chunks) };
+}
+
+function formatMetaGraphError(
+  fallback: string,
+  err?: { message?: string; code?: number; error_subcode?: number; fbtrace_id?: string }
+): string {
+  if (!err?.message) return fallback;
+  const details = [
+    err.code !== undefined ? `code ${err.code}` : "",
+    err.error_subcode !== undefined ? `subcode ${err.error_subcode}` : "",
+    err.fbtrace_id ? `trace ${err.fbtrace_id}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return details ? `${err.message} (${details})` : err.message;
+}
+
+async function uploadPhotoToFacebookPage(params: {
+  pageId: string;
+  accessToken: string;
+  imageUrl: string;
+  mimeType?: string;
+  caption?: string;
+  unpublished?: boolean;
+}): Promise<{ id: string; post_id?: string; raw: Record<string, unknown> }> {
+  const { pageId, accessToken, imageUrl, mimeType, caption, unpublished } = params;
+  let binaryErrorMsg: string | null = null;
+
+  // 1. Try explicit Content-Length binary multipart upload (clean JPEG without APP11)
+  try {
+    const dl = await fetch(imageUrl);
+    if (dl.ok) {
+      const rawBuf = Buffer.from(await dl.arrayBuffer());
+      const headerType = dl.headers.get("content-type") || mimeType || "image/jpeg";
+      const isJpeg = headerType.includes("jpeg") || headerType.includes("jfif") || /\.(jpe?g|jfif)(\?|$)/i.test(imageUrl);
+      const cleanBuf = isJpeg ? stripJpegApp11Segments(rawBuf) : rawBuf;
+      const contentType = isJpeg
+        ? "image/jpeg"
+        : headerType.includes("png")
+          ? "image/png"
+          : headerType.includes("webp")
+            ? "image/webp"
+            : "image/jpeg";
+      const ext = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : "jpg";
+
+      const fields: Record<string, string> = { access_token: accessToken };
+      if (unpublished) {
+        fields.published = "false";
+        fields.temporary = "true";
+      } else if (caption !== undefined) {
+        fields.caption = caption;
+      }
+
+      const mp = buildMultipartFormDataBuffer(fields, {
+        field: "source",
+        filename: `media.${ext}`,
+        contentType,
+        data: cleanBuf,
+      });
+
+      const upRes = await fetch(`${META_GRAPH}/${pageId}/photos`, {
+        method: "POST",
+        headers: {
+          "Content-Type": `multipart/form-data; boundary=${mp.boundary}`,
+          "Content-Length": String(mp.body.length),
+        },
+        body: new Uint8Array(mp.body),
+      });
+      const upJson = (await upRes.json()) as {
+        id?: string;
+        post_id?: string;
+        error?: { message?: string; code?: number; error_subcode?: number; fbtrace_id?: string };
+      };
+      if (upRes.ok && upJson.id) {
+        return {
+          id: upJson.id,
+          post_id: upJson.post_id,
+          raw: upJson as unknown as Record<string, unknown>,
+        };
+      }
+      binaryErrorMsg = formatMetaGraphError("Facebook binary photo upload failed", upJson.error);
+    }
+  } catch (err) {
+    binaryErrorMsg = err instanceof Error ? err.message : "Facebook binary download failed";
+  }
+
+  // 2. Fall back to URL-based upload
+  const jsonBody: Record<string, unknown> = {
+    url: imageUrl,
+    access_token: accessToken,
+  };
+  if (unpublished) {
+    jsonBody.published = false;
+    jsonBody.temporary = true;
+  } else if (caption !== undefined) {
+    jsonBody.caption = caption;
+  }
+
+  const urlRes = await fetch(`${META_GRAPH}/${pageId}/photos`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(jsonBody),
+  });
+  const urlJson = (await urlRes.json()) as {
+    id?: string;
+    post_id?: string;
+    error?: { message?: string; code?: number; error_subcode?: number; fbtrace_id?: string };
+  };
+  if (urlRes.ok && urlJson.id) {
+    return {
+      id: urlJson.id,
+      post_id: urlJson.post_id,
+      raw: urlJson as unknown as Record<string, unknown>,
+    };
+  }
+
+  const urlErrMsg = formatMetaGraphError("Facebook photo upload failed", urlJson.error);
+  throw new Error(binaryErrorMsg ? `${binaryErrorMsg} | URL fallback: ${urlErrMsg}` : urlErrMsg);
+}
 
 export const facebookAdapter: PlatformAdapter = {
   platform: "facebook",
@@ -177,62 +320,53 @@ export const facebookAdapter: PlatformAdapter = {
     const images = payload.mediaUrls.filter((m) => m.type === "image");
     const videos = payload.mediaUrls.filter((m) => m.type === "video");
 
-    // For photo feed / carousel posts, upload unpublished media binaries first and attach via /feed
-    // so images always render inline on the Facebook Page timeline without external crawler errors.
+    const fetchPermalink = async (targetId: string) => {
+      try {
+        const infoRes = await fetch(
+          `${META_GRAPH}/${targetId}?fields=permalink_url&access_token=${encodeURIComponent(
+            channel.accessToken
+          )}`
+        );
+        if (infoRes.ok) {
+          const infoJson = (await infoRes.json()) as { permalink_url?: string };
+          if (infoJson.permalink_url) return infoJson.permalink_url;
+        }
+      } catch {
+        // Fall back to default Facebook post URL
+      }
+      return `https://facebook.com/${targetId}`;
+    };
+
+    // Single photo (immediate publish): post directly to /{pageId}/photos without published=false
+    if (images.length === 1 && videos.length === 0 && effectiveType !== "story" && opts?.published !== false) {
+      const uploaded = await uploadPhotoToFacebookPage({
+        pageId,
+        accessToken: channel.accessToken,
+        imageUrl: images[0].url,
+        mimeType: images[0].mimeType,
+        caption: payload.caption,
+        unpublished: false,
+      });
+      const id = uploaded.post_id || uploaded.id;
+      return {
+        platformPostId: id,
+        platformPostUrl: await fetchPermalink(id),
+        rawResponse: uploaded.raw,
+      };
+    }
+
+    // Multi-photo carousel or scheduled unpublished photo post -> stage unpublished photos + attach via /feed
     if (images.length > 0 && videos.length === 0 && effectiveType !== "story") {
       const uploadedMediaIds: string[] = [];
-      for (const [idx, img] of images.slice(0, 10).entries()) {
-        let photoId: string | undefined;
-        try {
-          const dl = await fetch(img.url);
-          if (dl.ok) {
-            const buf = await dl.arrayBuffer();
-            const contentType = dl.headers.get("content-type") || img.mimeType || "image/jpeg";
-            const ext = contentType.includes("png")
-              ? "png"
-              : contentType.includes("webp")
-                ? "webp"
-                : "jpg";
-            const form = new FormData();
-            form.append(
-              "source",
-              new Blob([buf], { type: contentType.includes("jfif") ? "image/jpeg" : contentType }),
-              `photo_${idx + 1}.${ext}`
-            );
-            form.append("published", "false");
-            form.append("access_token", channel.accessToken);
-
-            const upRes = await fetch(`${META_GRAPH}/${pageId}/photos`, {
-              method: "POST",
-              body: form,
-            });
-            const upJson = (await upRes.json()) as { id?: string; error?: { message: string } };
-            if (!upRes.ok || !upJson.id) {
-              throw new Error(upJson.error?.message || "Facebook binary photo upload failed");
-            }
-            photoId = upJson.id;
-          }
-        } catch (binErr) {
-          // Fall back to URL-based unpublished upload if local/storage download failed
-          const urlRes = await fetch(`${META_GRAPH}/${pageId}/photos`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              url: img.url,
-              published: false,
-              access_token: channel.accessToken,
-            }),
-          });
-          const urlJson = (await urlRes.json()) as { id?: string; error?: { message: string } };
-          if (!urlRes.ok || !urlJson.id) {
-            throw new Error(
-              urlJson.error?.message ||
-                (binErr instanceof Error ? binErr.message : "Facebook photo upload failed")
-            );
-          }
-          photoId = urlJson.id;
-        }
-        if (photoId) uploadedMediaIds.push(photoId);
+      for (const img of images.slice(0, 10)) {
+        const uploaded = await uploadPhotoToFacebookPage({
+          pageId,
+          accessToken: channel.accessToken,
+          imageUrl: img.url,
+          mimeType: img.mimeType,
+          unpublished: true,
+        });
+        uploadedMediaIds.push(uploaded.id);
       }
 
       const feedBody: Record<string, unknown> = {
@@ -251,31 +385,16 @@ export const facebookAdapter: PlatformAdapter = {
       const feedJson = (await feedRes.json()) as {
         id?: string;
         post_id?: string;
-        error?: { message: string };
+        error?: { message?: string; code?: number; error_subcode?: number; fbtrace_id?: string };
       };
       if (!feedRes.ok || (!feedJson.id && !feedJson.post_id)) {
-        throw new Error(feedJson.error?.message || "Facebook feed publish with photos failed");
+        throw new Error(formatMetaGraphError("Facebook feed publish with photos failed", feedJson.error));
       }
 
       const id = feedJson.post_id || feedJson.id!;
-      let permalink = `https://facebook.com/${id}`;
-      try {
-        const infoRes = await fetch(
-          `${META_GRAPH}/${id}?fields=permalink_url&access_token=${encodeURIComponent(
-            channel.accessToken
-          )}`
-        );
-        if (infoRes.ok) {
-          const infoJson = (await infoRes.json()) as { permalink_url?: string };
-          if (infoJson.permalink_url) permalink = infoJson.permalink_url;
-        }
-      } catch {
-        // Fall back to default Facebook post URL
-      }
-
       return {
         platformPostId: id,
-        platformPostUrl: permalink,
+        platformPostUrl: await fetchPermalink(id),
         rawResponse: {
           ...feedJson,
           uploadedMediaIds,
@@ -309,29 +428,18 @@ export const facebookAdapter: PlatformAdapter = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const json = (await res.json()) as { id?: string; post_id?: string; error?: { message: string } };
+    const json = (await res.json()) as {
+      id?: string;
+      post_id?: string;
+      error?: { message?: string; code?: number; error_subcode?: number; fbtrace_id?: string };
+    };
     if (!res.ok || (!json.id && !json.post_id)) {
-      throw new Error(json.error?.message || "Facebook publish failed");
+      throw new Error(formatMetaGraphError("Facebook publish failed", json.error));
     }
     const id = json.post_id || json.id!;
-    let permalink = `https://facebook.com/${id}`;
-    try {
-      const infoRes = await fetch(
-        `${META_GRAPH}/${id}?fields=permalink_url&access_token=${encodeURIComponent(
-          channel.accessToken
-        )}`
-      );
-      if (infoRes.ok) {
-        const infoJson = (await infoRes.json()) as { permalink_url?: string };
-        if (infoJson.permalink_url) permalink = infoJson.permalink_url;
-      }
-    } catch {
-      // Fall back to default Facebook post URL if permalink fetch fails
-    }
-
     return {
       platformPostId: id,
-      platformPostUrl: permalink,
+      platformPostUrl: await fetchPermalink(id),
       rawResponse: json as unknown as Record<string, unknown>,
     };
   },
